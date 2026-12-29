@@ -320,3 +320,26 @@ def test_readme_comparison_shows_the_code_in_the_images():
     assert len(blocks) == 3
     for block in blocks:
         assert any(block in source for source in sources), block
+
+
+def test_readme_comparison_has_the_measured_numbers():
+    measured = json.loads((ROOT / "docs/stations/measurements.json").read_text())
+    readme = (ROOT / "README.md").read_text()
+
+    def row(label, key, form):
+        names = ("latex", "tabsbook", "typst", "booktyps")
+        values = [measured[name].get(key) for name in names]
+        cells = ["–" if value is None else form.format(value) for value in values]
+        return f"| **{label}** | {' | '.join(cells)}"
+
+    assert row("Distance between rows", "row", "{:.1f}pt") in readme
+    assert row("Height of this table", "height", "{:.1f}pt") in readme
+    assert row("Rows in HTML export", "html-rows", "{}") in readme
+
+
+def test_measured_numbers_are_up_to_date(typeset):
+    measured = json.loads((ROOT / "docs/stations/measurements.json").read_text())
+    [page] = typeset(SETUP + '#include "/docs/stations/tabsbook.typ"')
+    assert page["rules"][-1][2] == pytest.approx(
+        measured["tabsbook"]["height"], abs=0.06
+    )
