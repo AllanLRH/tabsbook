@@ -22,9 +22,16 @@ compare name:
     magick {{ out }}/{{ name }}-latex.png {{ out }}/{{ name }}-typst.png +append {{ out }}/{{ name }}.png
     @echo {{ out }}/{{ name }}.png
 
-# Rebuild the README image
+# Rebuild the README images and docs/comparison.pdf (fetches Tectonic and booktyps)
 docs:
+    mkdir -p {{ out }}
+    # The red copy goes under the Typst tables to show where they differ
+    sed 's/^.begin{document}/\\usepackage{xcolor}&\\color{red}/' docs/stations/latex.tex > {{ out }}/latex-red.tex
+    mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} docs/stations/latex.tex
+    mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} {{ out }}/latex-red.tex
     {{ typst }} compile --root . --ppi 200 docs/example.typ docs/example.png
+    {{ typst }} compile --root . --ppi 200 docs/comparison-image.typ docs/comparison.png
+    {{ typst }} compile --root . docs/comparison.typ docs/comparison.pdf
 
 # Link this folder as @local/tabsbook:0.1.0
 install:
