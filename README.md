@@ -230,6 +230,7 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 
 - **Rule ends:** Typst draws rules that stick out of the table by half their weight at each end (0.4pt for the default `toprule` at 10pt).
 - **`cmidrule` followed by `addlinespace`:** the space is replaced, as the booktabs manual describes. LaTeX adds the two together.
+- **`cmidrule`s of different weights** between the same rows line up by their centres. In LaTeX, their upper edges line up.
 - **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
 - **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
 - **Vertical rules** are only interrupted by rules that reach them. LaTeX also interrupts them at `\addlinespace` and beside a `\cmidrule`. In a row that itself splits across pages, they run up to the horizontal rules without the space.

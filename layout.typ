@@ -665,10 +665,15 @@
     extra-bottom = extra-bottom.zip(maths-bottom).map(((a, b)) => a + b)
   }
 
+  // A row of empty cells is as high as a line, as in LaTeX. Not one that is missing.
+  let line-height = if not html { measure[x].height }
+  let first-filler = cells.len() - fillers.len()
+
   let emit(id, item) = {
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
     let body = fields.remove("body")
+    if body == [] and not html and id < first-filler and cell.rowspan == 1 { body = block(height: line-height) }
     let label = fields.remove("label", default: none)
     let inset = (:)
     for side in ("left", "right", "top", "bottom") {
@@ -709,8 +714,8 @@
 
   // The children again, in order. Markers go and cells get their new inset.
   let id = 0
-  let filler-id = cells.len() - fillers.len()
-  let filler-cells = fillers.enumerate().map(((n, at)) => (y: at.y, cell: emit(filler-id + n, table.cell(..at)[])))
+
+  let filler-cells = fillers.enumerate().map(((n, at)) => (y: at.y, cell: emit(first-filler + n, table.cell(..at)[])))
   let rebuilt = ()
   for (number, child) in children.enumerate() {
     let group = groups.find(group => group.number == number)
