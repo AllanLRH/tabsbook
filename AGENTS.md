@@ -67,6 +67,7 @@ If the `@preview` import isn't found, the package is unpublished: use `@local/ta
 | `starts or ends inside a merged cell` | Change `start`/`end` to match a cell edge in the row above or below |
 | `in a table with n columns` | `end` is too large; check rule 2 |
 | `use a length` | Replace the `fr` or `%` `column-gutter` |
+| `table (Table) may not contain table (Table)` | PDF/UA-1 can't be exported from a document with these tables: see the README. Tell the user, and leave `ua-1` out or use plain tables |
 
 No error, but the table has a grid or lacks spacing: `#show: booktabs` is missing or comes after the table.
 

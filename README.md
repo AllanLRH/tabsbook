@@ -237,6 +237,10 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 - **Tall inline maths** makes the row taller, as in LaTeX. Beside maths of more than about two lines, text sits higher than in LaTeX. `align: horizon` centres it.
 - **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
 
+## Accessible PDFs
+
+Typst tags its PDFs for screen readers. When a show rule returns a table, as `booktabs` does, Typst puts that table's tags inside those of the original one. The inner table is complete, with its header cells, but the outer one is wrong, so exporting with `--pdf-standard ua-1` fails with "table (Table) may not contain table (Table)". This happens with every show rule that rebuilds tables. HTML export isn't affected.
+
 ## Other packages
 
 [booktyps](https://typst.app/universe/package/booktyps) is [compared above](#compared-with-latex-plain-typst-and-booktyps). [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
