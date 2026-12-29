@@ -481,6 +481,23 @@ def test_show_rules_can_read_and_replace_cells(typeset):
     assert len(page["rules"]) == len(plain["rules"])
 
 
+@pytest.mark.parametrize("wrap", ["box(it)", "block(it)", "pad(3pt, it)", "emph(it)"])
+def test_show_rules_around_cells_look_the_same_beside_rules(wrap, typeset):
+    def words(rule):
+        source = f"{SETUP}#show: booktabs\n#show table.cell: it => {wrap}\n"
+        [page] = typeset(
+            f"{source}#table(columns: (2cm, 3cm), align: center, toprule(),"
+            f" [a], [b], {rule}, [c], [d], bottomrule())"
+        )
+        return [value for _, x, y in page["words"] for value in (x, y)]
+
+    # A trimmed rule is drawn in the cells, the other one isn't.
+    trimmed = words("midrule(stroke: none), addlinespace(0pt)")
+    assert words('cmidrule(0, 2, trim: "lr", stroke: 0pt)')[::2] == pytest.approx(
+        trimmed[::2], abs=0.01
+    )
+
+
 def test_partial_strokes_ignore_line_settings(tmp_path):
     source = SETUP + "#show: booktabs\n#set line(stroke: red)\n"
     result = run(source + f"#table(columns: 3, {RULES})", tmp_path / "out.svg")

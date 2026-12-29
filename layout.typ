@@ -775,10 +775,13 @@
     set outline(depth: depth + 1)
     let id = drawn.at(_key(it.x, it.y), default: none)
     if id == none { return it }
+    let alignment = align.alignment
     set block(.._bare)
     // Not `return`, which would drop the `set` rule.
     if is-old or (id < all-items.len() and has-placed(all-items.at(id))) { it } else {
       let body = alone({
+        // The cell aligns its own content, but not what other rules put around it.
+        set align(alignment)
         // With a frame, the body has the settings.
         set block(..if has-frame { _bare } else { block-settings })
         it
