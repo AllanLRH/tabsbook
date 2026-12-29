@@ -1,0 +1,16 @@
+\documentclass[10pt]{article}
+\usepackage{booktabs,multirow}
+\usepackage[paperwidth=12cm,paperheight=9cm,margin=5mm]{geometry}
+\pagestyle{empty}\parindent0pt
+
+\begin{document}
+\begin{tabular}{lrrrr} \toprule
+& \multicolumn{2}{c}{First} & \multicolumn{2}{c}{Second} \\
+\cmidrule(lr){2-3} \cmidrule(l{.75em}r{.25em}){4-5}
+Name & alpha & beta & alpha & beta \\ \midrule
+one & 1.25 & 2.50 & 3.75 & 4.00 \\
+two & 5.25 & 6.50 & 7.75 & 8.00 \\ \cmidrule[1pt]{2-4}
+sum & 6.50 & 9.00 & 11.50 & 12.00 \\ \cmidrule(l){5-5}
+max & 5.25 & 6.50 & 7.75 & 8.00 \\ \bottomrule
+\end{tabular}
+\end{document}
