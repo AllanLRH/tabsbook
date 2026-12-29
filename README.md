@@ -45,10 +45,10 @@ The table above, set four ways:
 | **Space above _Mean_** | `\addlinespace` | `addlinespace()` | `row-gutter` for each row | `row-gutter` for each row |
 | **Distance between rows** | 12.0pt | 12.0pt | 16.8pt | 16.8pt |
 | **Height of this table** | 92.2pt | 92.2pt | 101.0pt | 117.2pt |
-| **Vertical rules** | Leave gaps | Cross the others | Cross the others | Break cleanly at crossings |
+| **Vertical rules** | Leave gaps | Leave gaps; the thinner rule breaks | Cross the others | The thinner rule breaks |
 | **Rows in HTML export** | – | 6 | 6 | 12, half of them empty |
 
-Sizes are for 10pt text and default settings. booktyps can be tuned to come close to LaTeX's spacing. It is the better choice if you want to write no commands or need vertical rules.
+Sizes are for 10pt text and default settings. booktyps can be tuned to come close to LaTeX's spacing. It is the better choice if you want to write no commands.
 
 **[docs/comparison.pdf](docs/comparison.pdf)** goes further: each Typst table laid over the LaTeX one, enlarged details, tuned booktyps, page breaks and tall content.
 
@@ -154,6 +154,7 @@ The tabsbook code is at the top of this page. The others:
 | `heavy` | `0.08em` | `\heavyrulewidth` | `toprule` and `bottomrule` |
 | `light` | `0.05em` | `\lightrulewidth` | `midrule` |
 | `thin` | `0.03em` | `\cmidrulewidth` | `cmidrule` |
+| `vertical` | `0.04em` | `\arrayrulewidth` | `table.vline` without a `stroke` |
 | `above-rule` | `0.172em` | `\aboverulesep` | Space above a rule |
 | `below-rule` | `0.28em` | `\belowrulesep` | Space below a rule |
 | `above-top` | `0pt` | `\abovetopsep` | Space above `toprule` |
@@ -162,7 +163,7 @@ The tabsbook code is at the top of this page. The others:
 | `line-space` | `0.5em` | `\defaultaddspace` | Default `addlinespace` |
 | `inset` | LaTeX's | `\tabcolsep`, `\arraystretch` | Cell padding |
 
-To colour every rule: `#set table.hline(stroke: red)`.
+To colour every horizontal rule: `#set table.hline(stroke: red)`.
 
 ### Row height
 
@@ -181,6 +182,28 @@ To align the outer columns with the ends of the rules, like LaTeX's `@{}`, set t
 )
 ```
 
+## Vertical rules
+
+The booktabs manual advises never using them. If you must, use Typst's own `table.vline`:
+
+```typ
+#table(
+  columns: 3,
+  align: (left, right, right),
+  table.vline(x: 1),
+  toprule(),
+  table.header([Bird], [Mass (kg)], [Count]),
+  midrule(),
+  [Emu], [40.0], [12],
+  [Wren], [0.009], [3],
+  bottomrule(),
+)
+```
+
+- **Where two rules meet, the thinner one breaks.** By default a vertical rule stops short of `toprule`, `midrule` and `bottomrule`, with the same space as in LaTeX, and a `cmidrule` stops short of it.
+- **To let it run through a `midrule`**, make it heavier: `table.vline(x: 1, stroke: 1pt)`. If the weights are equal, the vertical rule breaks.
+- **`start`, `end` and merged cells** work as in any Typst table.
+
 ## Long tables
 
 Tables break across pages without a `longtable`. A `midrule` right after `table.header(..)`, or right before `table.footer(..)`, is repeated with it, along with its spacing. Typst closes a table that continues on the next page with the bottom rule.
@@ -191,7 +214,7 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 - **`cmidrule` followed by `addlinespace`:** the space is replaced, as the booktabs manual describes. LaTeX adds the two together.
 - **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
 - **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
-- **Vertical rules:** `table.vline` works, but nothing is done to make it look good. The booktabs manual advises never using them.
+- **Vertical rules** are only interrupted by rules that reach them. LaTeX also interrupts them at `\addlinespace` and beside a `\cmidrule`. In a row that itself splits across two pages, one next to a horizontal rule is not drawn.
 - **Tall inline maths** makes the row taller, as in LaTeX. Beside maths of more than about two lines, text sits higher than in LaTeX. `align: horizon` centres it.
 - **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
 

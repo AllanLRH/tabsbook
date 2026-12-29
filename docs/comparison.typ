@@ -48,7 +48,7 @@ In short:
 
 - *tabsbook* has LaTeX's commands and matches its spacing.
 - *Plain Typst* can draw every rule, but adds no space around them and can't cut their ends.
-- *booktyps* needs the least typing and handles vertical rules best. Its spacing differs from LaTeX's until you tune it, and it can't trim rules.
+- *booktyps* needs the least typing. Its spacing differs from LaTeX's until you tune it, and it can't trim rules.
 
 = One table, four ways
 
@@ -198,11 +198,30 @@ LaTeX's `\addlinespace` is `addlinespace()` in tabsbook. The others have no comm
 #pagebreak(weak: true)
 = Vertical rules
 
-The booktabs manual advises never to use them, and tabsbook does nothing to help. If you need them, booktyps is the better choice: where two rules cross, the thinner one breaks.
+The booktabs manual advises never to use them. If you do, use Typst's `table.vline`. LaTeX interrupts it at every horizontal rule, and tabsbook does the same with the same space:
 
 #grid(
-  columns: (1fr, 1fr, 1fr),
+  columns: (1fr, 1fr, 1fr, 1fr),
   gutter: 5mm,
+  label-above[LaTeX booktabs][#latex("vertical-rule")],
+  label-above[tabsbook][
+    #table(columns: 2, table.vline(x: 1), toprule(), table.header([Bird], [kg]), midrule(), ..data, bottomrule())
+  ],
+  label-above[Plain Typst][
+    #table(columns: 2, stroke: none, table.vline(x: 1, stroke: 0.04em), table.hline(stroke: 0.08em), table.header([Bird], [kg]), table.hline(stroke: 0.05em), ..data, table.hline(stroke: 0.08em))
+  ],
+  label-above[booktyps][
+    #show table: booktyps.booktabs
+    #table(columns: 2, table.vline(x: 1), table.header([Bird], [kg]), ..data)
+  ],
+)
+
+In tabsbook and booktyps, a vertical rule that is heavier than the horizontal one runs through and breaks that instead. Here it is 1.2pt:
+
+#grid(
+  columns: (1fr, 1fr, 1fr, 1fr),
+  gutter: 5mm,
+  [],
   label-above[tabsbook][
     #table(columns: 2, table.vline(x: 1, stroke: 1.2pt), toprule(), table.header([Bird], [kg]), midrule(), ..data, bottomrule())
   ],
@@ -252,6 +271,7 @@ LaTeX makes a row taller when its content is. Typst gives inline maths only the 
 
 As in LaTeX, neighbouring fractions then just touch. Put `addlinespace()` between the rows for more air. In maths taller than about two lines, such as a column vector, the text beside it sits higher than in LaTeX. `align: horizon` centres it.
 
+#pagebreak(weak: true)
 = HTML
 
 Typst's HTML export is experimental. The table in section 1 has #measured.tabsbook.html-rows rows:
@@ -292,7 +312,7 @@ booktyps makes its space out of extra rows, which are exported as empty ones tha
     [Trimmed rules], [Yes], [Yes], [No], [No],
     [Extra space between rows], [`\addlinespace`], [`addlinespace`], [`row-gutter`], [`row-gutter`],
     addlinespace(),
-    [Vertical rules], [Leave gaps], [Cross], [Cross], [Break cleanly],
+    [Vertical rules], [Leave gaps], [Thinner one breaks], [Cross], [Thinner one breaks],
     [Page breaks], [`longtable`], [Yes], [Yes], [Yes],
     [Two rules in a row], [Drawn], [Error], [Last one drawn], [First one drawn],
     bottomrule(),
@@ -303,4 +323,4 @@ booktyps makes its space out of extra rows, which are exported as empty ones tha
 
 - *tabsbook:* you know booktabs, are converting LaTeX tables, or want grouped columns with separate rules.
 - *Plain Typst:* the table is small, or you want no packages.
-- *booktyps:* you want the look without writing commands, or need vertical rules.
+- *booktyps:* you want the look without writing commands.

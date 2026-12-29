@@ -30,6 +30,7 @@ docs:
     mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} docs/stations/latex.tex
     mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} {{ out }}/latex-red.tex
     mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} docs/fractions.tex
+    mise x github:tectonic-typesetting/tectonic@0.17.0 -- tectonic -o {{ out }} docs/vertical-rule.tex
     uv run --with pdfplumber docs/measure.py
     {{ typst }} compile --root . --ppi 200 docs/example.typ docs/example.png
     {{ typst }} compile --root . --ppi 200 docs/comparison-image.typ docs/comparison.png

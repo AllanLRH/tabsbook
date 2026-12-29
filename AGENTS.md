@@ -33,7 +33,7 @@ If the `@preview` import isn't found, the package is unpublished: use `@local/ta
 - `cmidrule(start, end, trim: none, stroke: auto, above: auto, below: auto)`
   - `trim`: `none`, `"l"`, `"r"`, `"lr"`, a length, or `(left: .., right: ..)`
 - `addlinespace()` or `addlinespace(length)`
-- `booktabs.with(heavy, light, thin, above-rule, below-rule, above-top, below-bottom, cmidrule-trim, line-space, inset)`, all named
+- `booktabs.with(heavy, light, thin, vertical, above-rule, below-rule, above-top, below-bottom, cmidrule-trim, line-space, inset)`, all named
 
 ### Rules to follow
 
@@ -43,7 +43,8 @@ If the `@preview` import isn't found, the package is unpublished: use `@local/ta
 4. Don't set `stroke` on the table: it is ignored. Don't add an `inset` to imitate LaTeX: that is the default.
 5. Don't put two full-width rules between the same rows. It is an error.
 6. A column spanned with `table.cell(colspan: n)` still needs the rest of its row: add `[]` for empty cells.
-7. Style, from the booktabs manual: no vertical rules, no double rules, units in the heading, `0.1` rather than `.1`.
+7. Avoid vertical rules. If asked for one, use `table.vline(x: 1)` as a direct child of `table`; it stops short of heavier or equal horizontal rules and breaks thinner ones.
+8. Style, from the booktabs manual: no vertical rules, no double rules, units in the heading, `0.1` rather than `.1`.
 
 ### Converting from LaTeX
 
@@ -83,5 +84,6 @@ Design decisions that look odd but matter:
 - **`_read` copies Typst's cell placement.** If Typst changes it, `test_rebuilding_keeps_the_layout` should fail.
 - **Rules next to a header or footer are drawn inside its cells**, so the rule and its spacing repeat on every page.
 - **Tall inline maths is measured and its height added to the insets of the whole row.** Typst lets maths stick out of its line, and aligns cells by their tops. Growing one cell would move it off the row's baseline.
+- **Vertical rules are drawn in the cells next to a horizontal rule**, and by Typst in all other rows. A cell can't ask for its height, so `_upright` finds it from the positions of marks it places.
 - **`context` around `rebuild`**: Typst 0.13 can't `measure` in a show rule without it.
 - **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.
