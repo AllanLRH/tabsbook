@@ -519,7 +519,9 @@
           if str(x + 1) in way { way.insert(str(x), none) }
           continue
         }
-        let host = (if under-first { (under, over) } else { (over, under) }).find(id => (
+        // A merged cell may start on an earlier page, and would leave the rule there.
+        let is-tall = inside == none and over != none and cells.at(over).rowspan > 1
+        let host = (if under-first or is-tall { (under, over) } else { (over, under) }).find(id => (
           id != none and cells.at(id).x == x and str(x + cells.at(id).colspan) in way
         ))
         if host != none { way.insert(str(x), host) }

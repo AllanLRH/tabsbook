@@ -769,6 +769,16 @@ def test_empty_rows_are_as_high_as_others(typeset):
     assert heights[0] == heights[1] == pytest.approx(heights[2], abs=0.01)
 
 
+def test_a_rule_below_a_merged_cell_across_pages(typeset):
+    pages = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), table.cell(rowspan: 30)[a], ..range(30).map(i => [#i]),"
+        ' cmidrule(0, 1, trim: "r"), cmidrule(1, 2, trim: "l"), [c], [d], bottomrule())'
+    )
+    assert len(pages) == 2
+    assert [len(page["rules"]) for page in pages] == [2, 4]
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP
