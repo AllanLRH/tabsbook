@@ -31,6 +31,99 @@ Publication-quality tables for [Typst](https://typst.app), with the commands and
 
 > tabsbook is not on Typst Universe yet. Until it is, run `just install` in this repository and import `@local/tabsbook:0.1.0`.
 
+## Compared with LaTeX, plain Typst and booktyps
+
+The table above, set four ways:
+
+![The same table in LaTeX booktabs, tabsbook, plain Typst and booktyps](docs/comparison.png)
+
+| | LaTeX booktabs | tabsbook | Plain Typst | [booktyps](https://typst.app/universe/package/booktyps) 0.1.1 |
+|---|---|---|---|---|
+| **Rules come from** | Commands | Commands | `table.hline` | The table's structure, plus `table.hline` |
+| **Space around rules** | More below than above | As LaTeX | None added | Equal, adjustable |
+| **Neighbouring group rules** | Trimmed with `(lr)` | Trimmed with `trim: "lr"` | Touch | Touch |
+| **Space above _Mean_** | `\addlinespace` | `addlinespace()` | `row-gutter` for each row | `row-gutter` for each row |
+| **Distance between rows** | 12.0pt | 12.0pt | 16.8pt | 16.8pt |
+| **Height of this table** | 92.2pt | 92.2pt | 101.0pt | 117.2pt |
+| **Vertical rules** | Leave gaps | Cross the others | Cross the others | Break cleanly at crossings |
+| **Rows in HTML export** | – | 6 | 6 | 12, half of them empty |
+
+Sizes are for 10pt text and default settings. booktyps can be tuned to come close to LaTeX's spacing. It is the better choice if you want to write no commands or need vertical rules.
+
+**[docs/comparison.pdf](docs/comparison.pdf)** goes further: each Typst table laid over the LaTeX one, enlarged details, tuned booktyps, page breaks and tall content.
+
+The tabsbook code is at the top of this page. The others:
+
+<details>
+<summary>LaTeX booktabs</summary>
+
+```tex
+\begin{tabular}{lrrrr}
+  \toprule
+  & \multicolumn{2}{c}{Morning} & \multicolumn{2}{c}{Evening} \\
+  \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+  Station & Temp.\ (°C) & Wind (m/s) & Temp.\ (°C) & Wind (m/s) \\
+  \midrule
+  Aarhus & 4.1 & 6.3 & 2.8 & 5.0 \\
+  Odense & 4.6 & 5.2 & 3.1 & 4.4 \\
+  Skagen & 5.0 & 9.8 & 4.7 & 11.2 \\
+  \addlinespace
+  Mean & 4.6 & 7.1 & 3.5 & 6.9 \\
+  \bottomrule
+\end{tabular}
+```
+
+</details>
+
+<details>
+<summary>Plain Typst: weights by hand, and the two group rules run together</summary>
+
+```typst
+#table(
+  columns: 5,
+  align: (left, right, right, right, right),
+  stroke: none,
+  table.hline(stroke: 0.08em),
+  table.header(
+    [], table.cell(colspan: 2, align: center)[Morning], table.cell(colspan: 2, align: center)[Evening],
+    table.hline(start: 1, end: 3, stroke: 0.03em), table.hline(start: 3, end: 5, stroke: 0.03em),
+    [Station], [Temp. (°C)], [Wind (m/s)], [Temp. (°C)], [Wind (m/s)],
+  ),
+  table.hline(stroke: 0.05em),
+  [Aarhus], [4.1], [6.3], [2.8], [5.0],
+  [Odense], [4.6], [5.2], [3.1], [4.4],
+  [Skagen], [5.0], [9.8], [4.7], [11.2],
+  [Mean], [4.6], [7.1], [3.5], [6.9],
+  table.hline(stroke: 0.08em),
+)
+```
+
+</details>
+
+<details>
+<summary>booktyps: only the group rules are written, and they run together too</summary>
+
+```typst
+#import "@preview/booktyps:0.1.1": booktabs
+#show table: booktabs
+
+#table(
+  columns: 5,
+  align: (left, right, right, right, right),
+  table.header(
+    [], table.cell(colspan: 2, align: center)[Morning], table.cell(colspan: 2, align: center)[Evening],
+    table.hline(start: 1, end: 3, stroke: 0.03em), table.hline(start: 3, end: 5, stroke: 0.03em),
+    [Station], [Temp. (°C)], [Wind (m/s)], [Temp. (°C)], [Wind (m/s)],
+  ),
+  [Aarhus], [4.1], [6.3], [2.8], [5.0],
+  [Odense], [4.6], [5.2], [3.1], [4.4],
+  [Skagen], [5.0], [9.8], [4.7], [11.2],
+  [Mean], [4.6], [7.1], [3.5], [6.9],
+)
+```
+
+</details>
+
 ## Commands
 
 | Command | LaTeX | Draws |
@@ -99,14 +192,15 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 - **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
 - **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
 - **Vertical rules:** `table.vline` works, but nothing is done to make it look good. The booktabs manual advises never using them.
+- **Tall inline maths** doesn't make a row taller in Typst, so stacked fractions can collide. Use block maths (`$ a/b $`) or give the cell an `inset`.
 - **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
 
 ## Other packages
 
-[booktyps](https://typst.app/universe/package/booktyps) reads the rules off the table's structure, so you write no commands, and handles vertical rules. [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
+[booktyps](https://typst.app/universe/package/booktyps) is [compared above](#compared-with-latex-plain-typst-and-booktyps). [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
 
 ## Development
 
-`just` lists the commands. `just test` needs Typst and [uv](https://docs.astral.sh/uv/). `just reference` rebuilds the LaTeX measurements the tests compare with, and also needs [mise](https://mise.jdx.dev), which fetches Tectonic. See [AGENTS.md](AGENTS.md) for how the code works.
+`just` lists the commands. `just test` needs Typst and [uv](https://docs.astral.sh/uv/). `just reference` rebuilds the LaTeX measurements the tests compare with, and also needs [mise](https://mise.jdx.dev), which fetches Tectonic. `just docs` rebuilds the images and the PDF, and needs mise too. See [AGENTS.md](AGENTS.md) for how the code works.
 
 MIT licensed. The design is Simon Fear's; no LaTeX booktabs code is used.

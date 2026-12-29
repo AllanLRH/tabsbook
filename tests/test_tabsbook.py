@@ -274,3 +274,13 @@ def test_documented_examples_compile(name, tmp_path):
         setup = "" if "#show: booktabs" in body else "#show: booktabs\n"
         result = run('#import "/lib.typ": *\n' + setup + body, tmp_path / "out.pdf")
         assert result.returncode == 0, result.stderr
+
+
+def test_readme_comparison_shows_the_code_in_the_images():
+    sources = [p.read_text() for p in (ROOT / "docs/stations").iterdir()]
+    blocks = re.findall(
+        r"```(?:typst|tex)\n(.*?)```", (ROOT / "README.md").read_text(), re.DOTALL
+    )
+    assert len(blocks) == 3
+    for block in blocks:
+        assert any(block in source for source in sources), block
