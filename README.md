@@ -1,0 +1,112 @@
+# tabsbook
+
+Publication-quality tables for [Typst](https://typst.app), with the commands and spacing of LaTeX's [booktabs](https://ctan.org/pkg/booktabs). You write ordinary `table(..)` calls and put the rules where you want them.
+
+![A table with grouped columns](docs/example.png)
+
+```typ
+#import "@preview/tabsbook:0.1.0": *
+#show: booktabs
+
+#table(
+  columns: 5,
+  align: (left, right, right, right, right),
+  toprule(),
+  table.header(
+    [], table.cell(colspan: 2, align: center)[Morning], table.cell(colspan: 2, align: center)[Evening],
+    cmidrule(1, 3, trim: "lr"), cmidrule(3, 5, trim: "lr"),
+    [Station], [Temp. (°C)], [Wind (m/s)], [Temp. (°C)], [Wind (m/s)],
+  ),
+  midrule(),
+  [Aarhus], [4.1], [6.3], [2.8], [5.0],
+  [Odense], [4.6], [5.2], [3.1], [4.4],
+  [Skagen], [5.0], [9.8], [4.7], [11.2],
+  addlinespace(),
+  [Mean], [4.6], [7.1], [3.5], [6.9],
+  bottomrule(),
+)
+```
+
+`#show: booktabs` is needed once, before the first table. Tables that use none of the commands are left alone.
+
+> tabsbook is not on Typst Universe yet. Until it is, run `just install` in this repository and import `@local/tabsbook:0.1.0`.
+
+## Commands
+
+| Command | LaTeX | Draws |
+|---|---|---|
+| `toprule()` | `\toprule` | Heavy rule above the table |
+| `midrule()` | `\midrule` | Light rule between headings and data |
+| `bottomrule()` | `\bottomrule` | Heavy rule below the table |
+| `cmidrule(1, 3)` | `\cmidrule{2-3}` | Thin rule across some columns |
+| `cmidrule(1, 3, trim: "lr")` | `\cmidrule(lr){2-3}` | The same, with both ends cut back |
+| `addlinespace()`, `addlinespace(1em)` | `\addlinespace`, `\addlinespace[1em]` | Extra space between rows |
+| `midrule(stroke: 1pt, above: 2pt, below: 3pt)` | `\specialrule{1pt}{2pt}{3pt}` | A rule with its own weight and spacing |
+
+**Columns count from 0 and the end is not included**, as in Typst's `table.hline`. LaTeX's `{2-3}` is `1, 3`.
+
+- **`stroke`**, **`above`** and **`below`** work on every rule. `stroke` takes a weight, a colour or both: `midrule(stroke: 1pt + red)`.
+- **`trim`** takes `"l"`, `"r"` or `"lr"` for the default amount, a length for both ends, or `(left: 1em, right: 2pt)`.
+- **`cmidrule`s in a row share a line.** Trim them so that neighbours don't run together.
+- **`addlinespace` next to a rule replaces** the space the rule would have had on that side.
+
+## Changing the defaults
+
+```typ
+#show: booktabs.with(heavy: 1pt, cmidrule-trim: 0.25em, inset: (x: 8pt))
+```
+
+| Option | Default | LaTeX | Sets |
+|---|---|---|---|
+| `heavy` | `0.08em` | `\heavyrulewidth` | `toprule` and `bottomrule` |
+| `light` | `0.05em` | `\lightrulewidth` | `midrule` |
+| `thin` | `0.03em` | `\cmidrulewidth` | `cmidrule` |
+| `above-rule` | `0.172em` | `\aboverulesep` | Space above a rule |
+| `below-rule` | `0.28em` | `\belowrulesep` | Space below a rule |
+| `above-top` | `0pt` | `\abovetopsep` | Space above `toprule` |
+| `below-bottom` | `0pt` | `\belowbottomsep` | Space below `bottomrule` |
+| `cmidrule-trim` | `0.5em` | `\cmidrulekern` | Default `trim` |
+| `line-space` | `0.5em` | `\defaultaddspace` | Default `addlinespace` |
+| `inset` | LaTeX's | `\tabcolsep`, `\arraystretch` | Cell padding |
+
+To colour every rule: `#set table.hline(stroke: red)`.
+
+### Row height
+
+LaTeX sets rows closer together than Typst does, and that is what makes the extra space around the rules stand out. tabsbook therefore uses LaTeX's row height and column gap in the tables it handles. An `inset` on the table or a cell still wins, except that `5pt` on a table can't be told apart from Typst's default. For Typst's usual padding, use `booktabs.with(inset: 5pt)`.
+
+To align the outer columns with the ends of the rules, like LaTeX's `@{}`, set their outer inset to zero:
+
+```typ
+#table(
+  columns: 2,
+  inset: (x, _) => (left: if x == 0 { 0pt } else { 6pt }, right: if x == 1 { 0pt } else { 6pt }),
+  toprule(),
+  [Emu], [40 kg],
+  [Wren], [9 g],
+  bottomrule(),
+)
+```
+
+## Long tables
+
+Tables break across pages without a `longtable`. A `midrule` right after `table.header(..)`, or right before `table.footer(..)`, is repeated with it, along with its spacing. Typst closes a table that continues on the next page with the bottom rule.
+
+## Differences from LaTeX
+
+- **Rule ends:** Typst draws rules that stick out of the table by half their weight at each end (0.4pt for the default `toprule` at 10pt).
+- **`cmidrule` followed by `addlinespace`:** the space is replaced, as the booktabs manual describes. LaTeX adds the two together.
+- **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
+- **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
+- **Vertical rules:** `table.vline` works, but nothing is done to make it look good. The booktabs manual advises never using them.
+- **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
+
+## Other packages
+
+[booktyps](https://typst.app/universe/package/booktyps) reads the rules off the table's structure, so you write no commands, and handles vertical rules. [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
+
+## Development
+
+`just` lists the commands. `just test` needs Typst and [uv](https://docs.astral.sh/uv/). `just reference` rebuilds the LaTeX measurements the tests compare with, and also needs [mise](https://mise.jdx.dev), which fetches Tectonic. See [AGENTS.md](AGENTS.md) for how the code works.
+
+MIT licensed. The design is Simon Fear's; no LaTeX booktabs code is used.

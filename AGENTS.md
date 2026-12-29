@@ -1,0 +1,85 @@
+# tabsbook for coding agents
+
+Two parts: using the package in a document, and changing the package itself.
+
+## Using tabsbook
+
+Complete template:
+
+```typ
+#import "@preview/tabsbook:0.1.0": *
+#show: booktabs // once, before the first table; required
+
+#figure(
+  caption: [Body mass by species.],
+  table(
+    columns: 3,
+    align: (left, right, right),
+    toprule(),
+    table.header([Species], [Mass (kg)], [Count]),
+    midrule(),
+    [Emu], [40.0], [12],
+    [Wren], [0.009], [3],
+    bottomrule(),
+  ),
+)
+```
+
+If the `@preview` import isn't found, the package is unpublished: use `@local/tabsbook:0.1.0` after `just install`.
+
+### API
+
+- `toprule(stroke: auto, above: auto, below: auto)`; same for `midrule` and `bottomrule`
+- `cmidrule(start, end, trim: none, stroke: auto, above: auto, below: auto)`
+  - `trim`: `none`, `"l"`, `"r"`, `"lr"`, a length, or `(left: .., right: ..)`
+- `addlinespace()` or `addlinespace(length)`
+- `booktabs.with(heavy, light, thin, above-rule, below-rule, above-top, below-bottom, cmidrule-trim, line-space, inset)`, all named
+
+### Rules to follow
+
+1. Call the commands as direct children of `table`, `table.header` or `table.footer`, between complete rows. Never wrap them in `[..]` or `table.cell`.
+2. `cmidrule` columns are 0-based and end-exclusive. LaTeX `\cmidrule(lr){a-b}` becomes `cmidrule(a - 1, b, trim: "lr")`.
+3. Put column headings in `table.header(..)`. It repeats on each page and gives accessible output.
+4. Don't set `stroke` on the table: it is ignored. Don't add an `inset` to imitate LaTeX: that is the default.
+5. Don't put two full-width rules between the same rows. It is an error.
+6. A column spanned with `table.cell(colspan: n)` still needs the rest of its row: add `[]` for empty cells.
+7. Style, from the booktabs manual: no vertical rules, no double rules, units in the heading, `0.1` rather than `.1`.
+
+### Converting from LaTeX
+
+| LaTeX | Typst |
+|---|---|
+| `\begin{tabular}{lrr}` | `table(columns: 3, align: (left, right, right), ..)` |
+| `a & b & c \\` | `[a], [b], [c],` |
+| `\multicolumn{2}{c}{G}` | `table.cell(colspan: 2, align: center)[G]` |
+| `\multirow{2}{*}{G}` | `table.cell(rowspan: 2, align: horizon)[G]`; leave the covered cells out |
+| `\specialrule{w}{a}{b}` | `midrule(stroke: w, above: a, below: b)` |
+| `\setlength\heavyrulewidth{1pt}` | `#show: booktabs.with(heavy: 1pt)` |
+| `\morecmidrules`, `\midrule\midrule` | Not supported |
+
+### Errors
+
+| Message contains | Fix |
+|---|---|
+| `two rules between the same rows` | Remove one, or put the missing row between them |
+| `starts or ends inside a merged cell` | Change `start`/`end` to match a cell edge in the row above or below |
+| `in a table with n columns` | `end` is too large; check rule 2 |
+| `use a length` | Replace the `fr` or `%` `column-gutter` |
+
+No error, but the table has a grid or lacks spacing: `#show: booktabs` is missing or comes after the table.
+
+## Changing tabsbook
+
+- `lib.typ`: the public commands. Each returns a `table.hline` whose label carries its settings as JSON.
+- `layout.typ`: the show rule that replaces them.
+- `tests/cases/*.tex` and `*.typ`: the same table in both languages. `tests/reference/*.json`: measurements of the LaTeX output, committed.
+
+Run `just test` after every change, and `just compare <name>` to look at a case. After adding or changing a `.tex` file, run `just reference`. Never edit the JSON by hand or loosen the tolerance to make a test pass.
+
+Design decisions that look odd but matter:
+
+- **Markers are `table.hline`s.** Typst checks the table's grid before show rules run, so a marker that takes up a cell breaks valid tables.
+- **Space goes into cell insets, not extra rows.** Extra rows would show up in HTML and to screen readers.
+- **`_read` copies Typst's cell placement.** If Typst changes it, `test_rebuilding_keeps_the_layout` should fail.
+- **Rules next to a header or footer are drawn inside its cells**, so the rule and its spacing repeat on every page.
+- **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.
