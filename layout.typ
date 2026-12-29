@@ -461,13 +461,15 @@
   for (children, ..plan) in plans.filter(plan => plan.strokes != none) {
     let selector = table.where(children: children)
     let same = rules.position(rule => rule.plan == plan)
-    if same == none { rules.push((plan: plan, selector: selector)) } else {
-      rules.at(same).selector = rules.at(same).selector.or(selector)
+    if same == none { rules.push((plan: plan, selectors: (selector,))) } else {
+      rules.at(same).selectors.push(selector)
     }
   }
   rules.fold(body, (body, rule) => {
-    show rule.selector: set table(stroke: _planned(rule.plan))
-    show rule.selector: set table.vline(start: _nowhere)
+    // Typst tries each rule on every element. `table` first, as it stops at what fails.
+    let tables = selector(table).and(selector.or(..rule.selectors))
+    show tables: set table(stroke: _planned(rule.plan))
+    show tables: set table.vline(start: _nowhere)
     body
   })
 }
