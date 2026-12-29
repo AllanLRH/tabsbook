@@ -240,6 +240,23 @@ def test_room_in_the_inset_is_used_for_tall_inline_maths(typeset):
     assert l - k == pytest.approx(plain_l - plain_k + 2.42, abs=TOLERANCE)
 
 
+def test_typst_spacing_keeps_the_proportions_of_latex(typeset):
+    def steps(options):
+        [page] = typeset(
+            SETUP
+            + f"#show: booktabs.with({options})\n#table(toprule(), [a], midrule(), [b], [c],"
+            " addlinespace(), [d], bottomrule())"
+        )
+        a, b, c, d = [y for _, _, y in page["words"]]
+        return c - b, (b - a) / (c - b), (d - c) / (c - b)
+
+    row, *proportions = steps("..typst-spacing")
+    assert row == pytest.approx(16.83, abs=TOLERANCE)  # as in a plain Typst table
+    assert proportions == pytest.approx(steps("")[1:], abs=0.02)
+    # Later options win.
+    assert steps("..typst-spacing, line-space: 0pt")[2] == pytest.approx(1, abs=0.01)
+
+
 def test_the_thinner_rule_breaks_where_rules_cross(typeset):
     def lines(stroke):
         [page] = typeset(

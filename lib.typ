@@ -95,6 +95,11 @@
   _marker("addlinespace", stroke: none, lengths: (amount: args.at(0, default: auto)))
 }
 
+/// Typst's own cell padding, for `#show: booktabs.with(..typst-spacing)`. The rows
+/// are 1.4 times as far apart as LaTeX's, so the space around rules is too. With
+/// LaTeX's it would hardly stand out.
+#let typst-spacing = (inset: 5pt, above-rule: 0.24em, below-rule: 0.39em, line-space: 0.7em)
+
 /// Set up the document: `#show: booktabs`, or `#show: booktabs.with(..)` to
 /// change defaults. Tables without any of the commands are left alone.
 ///
