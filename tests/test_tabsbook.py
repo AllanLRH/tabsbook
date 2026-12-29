@@ -78,6 +78,11 @@ def test_matches_latex(name, typeset):
             ours[1] == pytest.approx(x, abs=TOLERANCE) for x in (x1, x1 + weight / 2)
         ), theirs
 
+    verticals = typst.get("verticals", []), latex.get("verticals", [])
+    assert len(verticals[0]) == len(verticals[1])
+    for ours, theirs in zip(*verticals):
+        assert ours == pytest.approx(theirs, abs=TOLERANCE)
+
 
 # --- Rebuilding tables -------------------------------------------------------
 
@@ -233,6 +238,68 @@ def test_room_in_the_inset_is_used_for_tall_inline_maths(typeset):
     )
     # Typst itself makes the line 2.4pt deeper. The inset has room for the rest.
     assert l - k == pytest.approx(plain_l - plain_k + 2.42, abs=TOLERANCE)
+
+
+def test_the_thinner_rule_breaks_where_rules_cross(typeset):
+    def lines(stroke):
+        [page] = typeset(
+            SETUP
+            + f"#show: booktabs\n#table(columns: 2, table.vline(x: 1, stroke: {stroke}), toprule(),"
+            " [a], [b], midrule(), [c], [d], bottomrule())"
+        )
+        return len(page["rules"]), len(page["verticals"])
+
+    assert lines("0.5pt") == (3, 2)
+    assert lines("0.6pt") == (4, 1)
+
+
+def test_merged_cells_hide_vertical_rules(typeset):
+    [page] = typeset(
+        SETUP + "#show: booktabs\n#table(columns: 2, table.vline(x: 1), toprule(),"
+        " table.cell(colspan: 2)[a], midrule(), [c], [d], bottomrule())"
+    )
+    [upright] = page["verticals"]
+    midrule, bottomrule = page["rules"][1:]
+    assert midrule[2] < upright[1] < upright[2] < bottomrule[2]
+
+
+def test_a_cut_rule_reaches_across_a_gutter(typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, column-gutter: 10pt, table.vline(x: 1, stroke: 1pt),"
+        " toprule(), [a], [b], midrule(), [c], [d], bottomrule())"
+    )
+    [upright] = page["verticals"]
+    _, before, after, _ = page["rules"]
+    assert upright[0] - before[1] == pytest.approx(after[0] - upright[0], abs=0.05)
+
+
+def test_vertical_rules_repeat_with_the_header(typeset):
+    first, *others = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, table.vline(x: 1), toprule(), table.header([A], [B]),"
+        f" midrule(), {LONG} bottomrule())"
+    )
+    assert others
+    for page in others:
+        header, body = page["verticals"]
+        assert header == pytest.approx(first["verticals"][0], abs=0.01)
+        # After a page break Typst draws the first row's line, half its weight longer.
+        assert body[1] == pytest.approx(first["verticals"][1][1] - 0.2, abs=0.01)
+
+
+def test_vertical_rules_follow_scaling(typeset):
+    def verticals(wrap):
+        [page] = typeset(
+            SETUP
+            + f"#show: booktabs\n#{wrap}(table(columns: 2, table.vline(x: 1), toprule(), [a], [b],"
+            " midrule(), [c], [d], bottomrule()))"
+        )
+        return [length for line in page["verticals"] for length in line[1:3]]
+
+    assert verticals("scale.with(200%, reflow: true)") == pytest.approx(
+        [2 * value for value in verticals("box")], abs=0.05
+    )
 
 
 def test_colours(tmp_path):

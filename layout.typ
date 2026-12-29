@@ -40,12 +40,13 @@
 /// Positions of all cells and markers, following Typst's own placement
 /// (`resolve_cellgrid` in typst-library/src/layout/grid/resolve.rs).
 ///
-/// Returns `cells` and `markers` in document order, `slots` from "x,y" to an
+/// Returns `cells`, `markers` and vertical lines (`vlines`) in document order, `slots` from "x,y" to an
 /// index into `cells`, the `groups` (header or footer, with first and last + 1
 /// row, or `none`) by child index, and the number of rows.
 #let _read(children, ncols) = {
   let cells = ()
   let markers = ()
+  let vlines = ()
   let slots = (:)
   let groups = ()
   let group-rows = ()
@@ -77,6 +78,13 @@
         }
         markers.push((..marker, y: calc.ceil(index / ncols)))
         continue
+      }
+      if item.func() == table.vline {
+        // Without an `x`, Typst puts it after the last cell.
+        let after-last = if index == 0 { 0 } else { calc.rem(index - 1, ncols) + 1 }
+        let fields = item.fields()
+        let x = fields.at("x", default: auto)
+        vlines.push((..fields, x: if x == auto { after-last } else { x }))
       }
       if item.func() in (table.hline, table.vline) { continue }
 
@@ -120,7 +128,7 @@
   }
 
   let ends = cells.map(cell => cell.y + cell.rowspan) + groups.map(group => group.end)
-  (cells: cells, markers: markers, slots: slots, groups: groups, nrows: calc.max(0, ..ends))
+  (cells: cells, markers: markers, vlines: vlines, slots: slots, groups: groups, nrows: calc.max(0, ..ends))
 }
 
 /// The first of several strokes, with what it leaves open filled in from the rest.
@@ -226,6 +234,24 @@
   (above, below).map(length => calc.clamp(length.pt(), 0, slack.pt()) * 1pt)
 }
 
+/// A vertical line from `above` over the top of the surrounding cell's content to
+/// `below` under its bottom. A cell can't ask for its own height, so it is found
+/// from the positions of two marks. A third mark 100pt down gives the scale, for
+/// tables inside `scale` or `rotate`.
+// ponytail: draws nothing in a row that itself breaks across pages.
+#let _upright(dx, above, below, stroke) = {
+  place(std.left + top, dx: dx, dy: -above, context {
+    let find(name) = query(selector(label(name)).after(here())).first().location().position()
+    let (start, mark, end) = (here().position(), find("tabsbook:mark"), find("tabsbook:end"))
+    if start.page == end.page and start.page == mark.page {
+      let distance(to) = calc.sqrt(calc.pow((to.x - start.x).pt(), 2) + calc.pow((to.y - start.y).pt(), 2))
+      line(angle: 90deg, length: 100pt * distance(end) / distance(mark), stroke: stroke)
+    }
+  })
+  place(std.left + top, dx: dx, dy: 100pt - above, [#metadata(none)#label("tabsbook:mark")])
+  place(std.left + bottom, dx: dx, dy: below, [#metadata(none)#label("tabsbook:end")])
+}
+
 /// Rebuild a table that contains markers, and return any other table unchanged.
 /// The latter is also what stops the show rule from recursing.
 #let rebuild(options, it) = {
@@ -235,7 +261,7 @@
   if not children.any(is-marked) { return it }
 
   let ncols = calc.max(1, it.columns.len())
-  let (cells, markers, slots, groups, nrows) = _read(children, ncols)
+  let (cells, markers, vlines, slots, groups, nrows) = _read(children, ncols)
 
   // Fill empty slots, so that every row next to a rule has cells to hold the
   // space and the rule. Typst would do the same when laying out the table.
@@ -255,6 +281,31 @@
   let outer = (top: 0pt, bottom: 0pt)
   let segments = cells.map(_ => ())
   let hlines = ()
+
+  // Vertical rules: `shown(rule, y)` says whether one is visible in a row, where
+  // merged cells hide it. `gaps` holds the space it leaves at the top and bottom
+  // of each row, or `none` where nothing interrupts it. One at the far side of a
+  // gutter is left to Typst.
+  let far-side(line) = line.at("position", default: start) in (end, right)
+  if it.column-gutter == () {
+    vlines = vlines.map(line => if far-side(line) { (..line, x: line.x + 1, position: start) } else { line })
+  }
+  let (native, vrules) = (vlines.filter(far-side), vlines.filter(line => not far-side(line)))
+  vrules = vrules.map(line => {
+    let stroke = line.at("stroke", default: options.vertical)
+    let last = line.at("end", default: none)
+    (
+      x: line.x,
+      start: line.at("start", default: 0),
+      end: if last == none { nrows } else { last },
+      stroke: if stroke != none { _merge-strokes(stroke, options.vertical, table.vline.stroke) },
+      gaps: ((top: none, bottom: none),) * nrows,
+    )
+  }).filter(rule => rule.stroke != none)
+  let shown(rule, y) = {
+    let x = rule.x
+    rule.start <= y and y < rule.end and (x == 0 or x >= ncols or slots.at(_key(x - 1, y)) != slots.at(_key(x, y)))
+  }
 
   let by-row = (:)
   for marker in markers {
@@ -279,6 +330,7 @@
       if y == nrows { outer.bottom += below } else { extra-top.at(y) += half + below }
     }
 
+    let pieces = ()
     for rule in rules.filter(rule => rule.stroke != none) {
       let start = rule.start
       let end = if rule.end == none { ncols } else { rule.end }
@@ -287,6 +339,35 @@
       let left = amount(rule.at("left", default: none))
       let right = amount(rule.at("right", default: none))
 
+      // Where the rule meets a vertical one, the thinner of the two is interrupted,
+      // or the vertical one if they are equal or it goes no further.
+      let cuts = ()
+      for (n, vrule) in vrules.enumerate() {
+        let x = vrule.x
+        if x < start or x > end or (x == start and left > 0pt) or (x == end and right > 0pt) { continue }
+        let (up, down) = (shown(vrule, y - 1), shown(vrule, y))
+        if up and down and vrule.stroke.thickness > rule.stroke.thickness {
+          cuts.push((x: x, gap: options.midrule.below.to-absolute() + vrule.stroke.thickness / 2))
+          continue
+        }
+        let (over, under) = if inside == "header" { (above + thickness + below, 0pt) } else if inside == "footer" {
+          (0pt, above + thickness + below)
+        } else { (above + half, half + below) }
+        if up { vrules.at(n).gaps.at(y - 1).bottom = over }
+        if down { vrules.at(n).gaps.at(y).top = under }
+      }
+      let (from, trim) = (start, left)
+      for cut in cuts.sorted(key: cut => cut.x) {
+        if cut.x > from {
+          let gutter = if cut.x < ncols { _gutter-after(it.column-gutter, cut.x - 1) } else { 0pt }
+          pieces.push((..rule, start: from, end: cut.x, left: trim, right: cut.gap - gutter))
+        }
+        (from, trim) = (cut.x, cut.gap)
+      }
+      if from < end { pieces.push((..rule, start: from, end: end, left: trim, right: right)) }
+    }
+
+    for (start, end, left, right, ..rule) in pieces {
       if inside == none and left == 0pt and right == 0pt {
         hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke))
         continue
@@ -333,6 +414,35 @@
     if value == none { value = _latex-inset.at(side) }
     let value = value + 0% + 0pt
     value.ratio + value.length.to-absolute()
+  }
+
+  // Rows where a vertical rule has to leave space get a piece drawn in the cell
+  // beside it. Typst draws it in the other rows.
+  let or-zero(gap) = if gap == none { 0pt } else { gap }
+  let uprights = cells.map(_ => ())
+  for rule in vrules {
+    for y in range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y)) {
+      let gap = rule.gaps.at(y)
+      if gap.top == none and gap.bottom == none {
+        native.push((x: rule.x, start: y, end: y + 1, stroke: rule.stroke))
+        continue
+      }
+      let beside(x) = if 0 <= x and x < ncols { slots.at(_key(x, y)) }
+      // The cell has to end where the space is, which a merged one may not.
+      let host = (beside(rule.x), beside(rule.x - 1)).find(id => id != none and {
+        let cell = cells.at(id)
+        (gap.top == none or cell.y == y) and (gap.bottom == none or cell.y + cell.rowspan == y + 1)
+      })
+      if host == none { continue }
+      let cell = cells.at(host)
+      uprights.at(host).push((
+        on-left: cell.x == rule.x,
+        top: or-zero(rule.gaps.at(cell.y).top),
+        bottom: or-zero(rule.gaps.at(cell.y + cell.rowspan - 1).bottom),
+        gutter: if cell.x == rule.x or rule.x >= ncols { 0pt } else { _gutter-after(it.column-gutter, rule.x - 1) },
+        stroke: rule.stroke,
+      ))
+    }
   }
 
   let html = _html()
@@ -383,6 +493,10 @@
           line(length: 100% + inset.left + inset.right - segment.left - segment.right, stroke: segment.stroke),
         )
       }
+      for piece in uprights.at(id) {
+        let dx = if piece.on-left { -inset.left } else { 100% + inset.right + piece.gutter }
+        _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
+      }
     }
     let result = table.cell(..fields, inset: inset, if drawn == none { body } else { drawn + body })
     if label == none { result } else { [#result#label] }
@@ -398,7 +512,8 @@
     let items = ()
     for item in if group != none { child.children } else { (child,) } {
       if _marker-of(item) != none { continue }
-      if item.func() in (table.hline, table.vline) { items.push(item); continue }
+      if item.func() == table.vline { continue }
+      if item.func() == table.hline { items.push(item); continue }
       items.push(emit(id, item))
       id += 1
     }
@@ -414,6 +529,6 @@
 
   let fields = it.fields()
   for name in ("children", "label", "stroke") { let _ = fields.remove(name, default: none) }
-  let result = table(..fields, stroke: none, ..rebuilt, ..hlines)
+  let result = table(..fields, stroke: none, ..rebuilt, ..hlines, ..native.map(line => table.vline(..line)))
   if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else { pad(..outer, result) }
 }

@@ -33,12 +33,19 @@ def measure_page(page, scale: float = 1, overhang: bool = False) -> dict:
     """Rules as (x0, x1, y, weight) and words as (text, x, baseline).
 
     Positions are relative to the left end and centre of the topmost rule, with
-    y pointing down. Pieces of one rule are merged. `overhang` says that rules stick
+    y pointing down. Vertical lines, if any, are (x, y0, y1, weight). Pieces of one rule are merged. `overhang` says that rules stick
     out of the table by half their weight, as they do in Typst.
     """
     pieces = []
+    uprights = []
     for shape in page.lines + page.rects:
         weight = shape["linewidth"] or 1  # 1pt is the PDF default and reported as 0
+        if shape["height"] > shape["width"]:
+            if shape["object_type"] == "rect":
+                weight = shape["width"]
+            x = (shape["x0"] + shape["x1"]) / 2
+            uprights.append((round(x, 2), shape["top"], shape["bottom"], weight))
+            continue
         if shape["object_type"] == "rect":
             weight = shape["height"]
         (x0, y), (x1, _) = shape["pts"][0], shape["pts"][1]
@@ -59,12 +66,20 @@ def measure_page(page, scale: float = 1, overhang: bool = False) -> dict:
         else:
             rules.append([x0, x1, y, weight])
 
+    verticals: list[list[float]] = []
+    for x, y0, y1, weight in sorted(uprights):
+        last = verticals[-1] if verticals else None
+        if last and abs(last[0] - x) < 0.02 and y0 <= last[2] + 0.05:
+            last[2] = max(last[2], y1)
+        else:
+            verticals.append([x, y0, y1, weight])
+
     left, top = rules[0][0] + overhang * rules[0][3] / 2, rules[0][2]
     words = []
     for word in page.extract_words(return_chars=True, x_tolerance=1.5):
         *_, x, baseline = word["chars"][0]["matrix"]
         words.append((word["text"], x - left, page.height - baseline - top))
-    return {
+    result = {
         "rules": [
             [round(v * scale, 3) for v in (x0 - left, x1 - left, y - top, w)]
             for x0, x1, y, w in rules
@@ -73,6 +88,12 @@ def measure_page(page, scale: float = 1, overhang: bool = False) -> dict:
             [text, round(x * scale, 3), round(y * scale, 3)] for text, x, y in words
         ],
     }
+    if verticals:
+        result["verticals"] = [
+            [round(v * scale, 3) for v in (x - left, y0 - top, y1 - top, w)]
+            for x, y0, y1, w in verticals
+        ]
+    return result
 
 
 def measure(pdf: Path, scale: float = 1, overhang: bool = False) -> list[dict]:

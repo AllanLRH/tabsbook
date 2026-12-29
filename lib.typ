@@ -101,6 +101,7 @@
 /// - heavy (none, stroke): Stroke of `toprule` and `bottomrule`, `\heavyrulewidth`.
 /// - light (none, stroke): Stroke of `midrule`, `\lightrulewidth`.
 /// - thin (none, stroke): Stroke of `cmidrule`, `\cmidrulewidth`.
+/// - vertical (none, stroke): Stroke of a `table.vline` without its own, `\arrayrulewidth`.
 /// - above-rule (length): Space above a rule, `\aboverulesep` (0.4ex).
 /// - below-rule (length): Space below a rule, `\belowrulesep` (0.65ex).
 /// - above-top (length): Space above `toprule`, `\abovetopsep`.
@@ -114,6 +115,7 @@
   heavy: 0.08em,
   light: 0.05em,
   thin: 0.03em,
+  vertical: 0.04em,
   above-rule: 0.172em,
   below-rule: 0.28em,
   above-top: 0pt,
@@ -129,6 +131,7 @@
     midrule: (stroke: light, above: above-rule, below: below-rule),
     bottomrule: (stroke: heavy, above: above-rule, below: below-bottom),
     cmidrule: (stroke: thin, above: above-rule, below: below-rule),
+    vertical: vertical,
     trim: cmidrule-trim,
     line-space: line-space,
     inset: inset,
