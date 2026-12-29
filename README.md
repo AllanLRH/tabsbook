@@ -224,7 +224,7 @@ The booktabs manual advises never using them. If you must, use Typst's own `tabl
 
 ## Long tables
 
-Tables break across pages without a `longtable`. A `midrule` right after `table.header(..)`, or right before `table.footer(..)`, is repeated with it, along with its spacing. Typst closes a table that continues on the next page with the bottom rule.
+Tables break across pages without a `longtable`. A `midrule` right after `table.header(..)`, or right before `table.footer(..)`, is repeated with it, along with its spacing. Typst closes a table that continues on the next page with the bottom rule. A rule that falls on the page break itself gives way to that one, if the table has a header or footer to repeat.
 
 ## Differences from LaTeX
 
