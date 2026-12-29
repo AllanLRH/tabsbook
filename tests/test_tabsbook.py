@@ -1,0 +1,276 @@
+"""Run with `just test`. Needs the `typst` CLI, but not TeX."""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+from measure import CASES, REFERENCE, measure
+
+ROOT = Path(__file__).parent.parent
+TYPST = shlex.split(os.environ.get("TYPST", "typst"))
+TOLERANCE = 0.05  # pt
+SETUP = """
+#import "/lib.typ": *
+#set page(width: 12cm, height: 9cm, margin: 5mm)
+#set text(font: "New Computer Modern", size: 10pt)
+"""
+
+
+def run(source: Path | str, target: Path, *options: str) -> subprocess.CompletedProcess:
+    is_file = isinstance(source, Path)
+    return subprocess.run(
+        [
+            *TYPST,
+            "compile",
+            "--root",
+            ROOT,
+            *options,
+            source if is_file else "-",
+            target,
+        ],
+        input=None if is_file else source,
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture
+def typeset(tmp_path):
+    """Compile Typst source or a file and return the measured pages."""
+
+    def typeset(source: Path | str) -> list[dict]:
+        target = tmp_path / "out.pdf"
+        result = run(source, target)
+        assert result.returncode == 0, result.stderr
+        assert "warning" not in result.stderr, result.stderr
+        return measure(target, overhang=True)
+
+    return typeset
+
+
+# --- Against LaTeX -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(path.stem for path in CASES.glob("*.typ")))
+def test_matches_latex(name, typeset):
+    latex = json.loads((REFERENCE / f"{name}.json").read_text())
+    [typst] = typeset(CASES / f"{name}.typ")
+
+    assert [word[0] for word in typst["words"]] == [word[0] for word in latex["words"]]
+    for ours, theirs in zip(typst["words"], latex["words"]):
+        assert ours[1:] == pytest.approx(theirs[1:], abs=TOLERANCE), theirs[0]
+
+    assert len(typst["rules"]) == len(latex["rules"])
+    for ours, theirs in zip(typst["rules"], latex["rules"]):
+        x0, x1, y, weight = theirs
+        assert ours[2:] == pytest.approx([y, weight], abs=TOLERANCE)
+        # An untrimmed end sticks out by half the weight in Typst.
+        assert any(
+            ours[0] == pytest.approx(x, abs=TOLERANCE) for x in (x0, x0 - weight / 2)
+        ), theirs
+        assert any(
+            ours[1] == pytest.approx(x, abs=TOLERANCE) for x in (x1, x1 + weight / 2)
+        ), theirs
+
+
+# --- Rebuilding tables -------------------------------------------------------
+
+# Rebuilt with no added space, each of these has to come out as Typst lays it out.
+TABLES = {
+    "plain": "columns: 3, [a], [b], [c], [d], [e], MARK [f], [g]",
+    "spans": "columns: 3, table.cell(colspan: 2)[a], [b], MARK table.cell(rowspan: 2)[c], [d], [e], [f], [g], [h]",
+    "full-width rowspan": "columns: 2, table.cell(colspan: 2, rowspan: 2)[a], MARK [b], [c]",
+    "only x": "columns: 3, table.cell(x: 2)[a], [b], [c], [d], MARK table.cell(x: 0)[e], [f]",
+    "only y": "columns: 3, [a], table.cell(y: 2)[b], [c], [d], MARK [e], [f], [g], [h]",
+    "pinned": "columns: 3, table.cell(x: 1, y: 1)[a], [b], [c], [d], MARK [e], [f], [g]",
+    "groups": "columns: 2, table.header([a], [b], MARK [c]), [d], [e], [f], MARK table.footer([g], [h])",
+    "late header": "columns: 2, table.cell(y: 3)[z], table.header(repeat: false, [a], [b]), MARK [c], [d], [e]",
+    "pinned header": "columns: 2, table.header(table.cell(x: 1, y: 0)[a], table.cell(x: 0, y: 0)[b]), MARK [c], [d]",
+    "tracks": "columns: (1fr, 2cm, auto), column-gutter: (3pt, 9pt), row-gutter: 4pt, align: (left, center, right),"
+    " [a], [b], [c], MARK [d], [e], [f]",
+    "insets": "columns: 2, inset: (x, y) => (x: 2pt + x * 3pt, top: 1pt + y * 2pt), [a], table.cell(inset: 9pt)[b],"
+    " MARK [c], table.cell(inset: (left: 1pt))[d]",
+}
+
+
+@pytest.mark.parametrize("table", TABLES.values(), ids=TABLES.keys())
+def test_rebuilding_keeps_the_layout(table, typeset):
+    setup = SETUP + "#show: booktabs.with(inset: 5pt)\n#line(length: 1pt)\n"
+    # The short line gives the measurements of both documents an origin.
+    native = typeset(setup + f"#table(stroke: none, {table.replace('MARK', '')})")
+    rebuilt = typeset(setup + f"#table({table.replace('MARK', 'addlinespace(0pt),')})")
+    assert rebuilt == native
+
+
+def test_tables_without_commands_are_untouched(typeset):
+    table = "#table(columns: 2, table.header([a], [b]), [c], [d], table.hline(stroke: 2pt), [e], [f])"
+    assert typeset(SETUP + "#show: booktabs\n" + table) == typeset(SETUP + table)
+
+
+def test_other_lines_and_cell_settings_survive(typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), [a], [b], table.hline(stroke: 3pt), [c],"
+        " table.cell(stroke: (bottom: 2pt))[d], [e], [f], bottomrule())"
+    )
+    assert [rule[3] for rule in page["rules"]] == pytest.approx([0.8, 3, 2, 0.8])
+
+
+# --- Things LaTeX can't show -------------------------------------------------
+
+LONG = "..range(60).map(i => [#i]),"
+PAGES = {
+    "around the header": f"toprule(), table.header([A], [B]), midrule(), {LONG} bottomrule()",
+    "inside the header": f"table.header(toprule(), [A], [B], midrule()), {LONG} bottomrule()",
+}
+
+
+@pytest.mark.parametrize("table", PAGES.values(), ids=PAGES.keys())
+def test_header_rules_and_space_repeat(table, typeset):
+    first, *others = typeset(SETUP + f"#show: booktabs\n#table(columns: 2, {table})")
+    assert others
+    for page in others:
+        assert page["rules"][:2] == first["rules"][:2]
+        # Both header words and the first row after the rule.
+        assert [w[2] for w in page["words"][:4]] == pytest.approx(
+            [w[2] for w in first["words"][:4]], abs=0.01
+        )
+    for page in (first, *others):
+        assert [rule[3] for rule in page["rules"]] == pytest.approx([0.8, 0.5, 0.8])
+
+
+def test_footer_rule_and_space_repeat(typeset):
+    pages = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: 2, toprule(), {LONG} midrule(), table.footer([Sum], [9]), bottomrule())"
+    )
+    assert len(pages) > 1
+    gaps = []
+    for page in pages:
+        assert [rule[3] for rule in page["rules"]] == pytest.approx([0.8, 0.5, 0.8])
+        rule, (_, _, last_row), (_, _, footer) = (
+            page["rules"][1][2],
+            page["words"][-3],
+            page["words"][-1],
+        )
+        gaps.append((rule - last_row, footer - rule))
+    assert all(gap == pytest.approx(gaps[0], abs=0.01) for gap in gaps)
+
+
+def test_rules_in_a_header_with_grouped_columns_repeat(typeset):
+    pages = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), table.header(table.cell(colspan: 2)[G],"
+        f' cmidrule(0, 2, trim: "lr"), [A], [B]), midrule(), {LONG} bottomrule())'
+    )
+    assert len(pages) > 1
+    assert all(page["rules"][:3] == pages[0]["rules"][:3] for page in pages)
+
+
+def test_space_outside_the_table(typeset):
+    def gaps(options):
+        [page] = typeset(
+            SETUP
+            + f"#show: booktabs.with({options})\nAbove\n#table(toprule(), [x], bottomrule())\nBelow"
+        )
+        (above, _, below), (top, bottom) = page["words"], page["rules"]
+        return top[2] - above[2], below[2] - bottom[2]
+
+    above, below = gaps("")
+    assert gaps("above-top: 7pt, below-bottom: 4pt") == pytest.approx(
+        (above + 7, below + 4), abs=0.01
+    )
+
+
+def test_trimmed_rules_cross_column_gutters_and_missing_cells(typeset):
+    [page] = typeset(
+        SETUP + "#show: booktabs\n#table(columns: 3, column-gutter: 10pt, toprule(),"
+        " [a], [b], [c], cmidrule(0, 3, trim: 2pt), [d], bottomrule())"
+    )
+    full, trimmed, _ = page["rules"]
+    assert len(page["rules"]) == 3
+    assert trimmed[0] == pytest.approx(2, abs=0.01)
+    assert full[1] - 0.4 - trimmed[1] == pytest.approx(2, abs=0.01)
+
+
+def test_colours(tmp_path):
+    source = SETUP + (
+        "#show: booktabs\n#set table.hline(stroke: red)\n#table(columns: 2, toprule(), table.header([a], [b]),"
+        ' midrule(stroke: blue), [c], [d], cmidrule(0, 1, trim: "r"), [e], [f], bottomrule())'
+    )
+    result = run(source, tmp_path / "out.svg")
+    assert result.returncode == 0, result.stderr
+    colours = re.findall(r'stroke="(#\w+)"', (tmp_path / "out.svg").read_text())
+    assert set(colours) == {"#ff4136", "#0074d9"}
+    assert colours.count("#0074d9") == 2  # one piece per column
+
+
+def test_sizes_follow_the_text(typeset):
+    def extent(size):
+        [page] = typeset(
+            SETUP
+            + f"#show: booktabs\n#set text(size: {size}pt)\n#table(toprule(), [x], midrule(), [y], bottomrule())"
+        )
+        return page["rules"][-1][2:]
+
+    assert extent(20) == pytest.approx([2 * value for value in extent(10)], abs=0.01)
+
+
+def test_html_has_no_extra_cells(tmp_path):
+    source = '#import "/lib.typ": *\n#show: booktabs\n' + (
+        "#table(columns: 2, toprule(), table.header([a], [b]), midrule(), [c], [d],"
+        ' cmidrule(0, 1, trim: "r"), [e], [f], bottomrule(below: 3pt))'
+    )
+    result = run(
+        source, tmp_path / "out.html", "--features", "html", "--format", "html"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ignored" not in result.stderr
+    html = re.sub(r"\s", "", (tmp_path / "out.html").read_text())
+    assert re.findall("<table>.*</table>", html) == [
+        (
+            "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td>d</td></tr>"
+            "<tr><td>e</td><td>f</td></tr></tbody></table>"
+        )
+    ]
+
+
+ERRORS = {
+    "cmidrule(1, 1), [a], [b]": "needs 0 <= start < end",
+    "cmidrule(0, 3), [a], [b]": "in a table with 2 columns",
+    'cmidrule(0, 1, trim: "x"), [a], [b]': "trim must be",
+    "toprule(above: 3), [a], [b]": "above must be a length",
+    "addlinespace(1pt, 2pt), [a], [b]": "at most one length",
+    "[a], [b], midrule(), midrule(), [c], [d]": "two rules between the same rows",
+    'table.cell(colspan: 2)[a], cmidrule(0, 1, trim: "r"), table.cell(colspan: 2)[b]': "inside a merged cell",
+    'column-gutter: 1fr, [a], [b], cmidrule(0, 2, trim: "r"), [c], [d]': "use a length",
+}
+
+
+@pytest.mark.parametrize("table, message", ERRORS.items(), ids=ERRORS.values())
+def test_errors(table, message, tmp_path):
+    result = run(
+        SETUP + f"#show: booktabs\n#table(columns: 2, {table})", tmp_path / "out.pdf"
+    )
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+# --- Documentation -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["README.md", "AGENTS.md"])
+def test_documented_examples_compile(name, tmp_path):
+    blocks = re.findall(r"```typ\n(.*?)```", (ROOT / name).read_text(), re.DOTALL)
+    assert blocks
+    for block in blocks:
+        body = re.sub(r'#import "@preview/tabsbook:[\d.]+".*\n', "", block)
+        setup = "" if "#show: booktabs" in body else "#show: booktabs\n"
+        result = run('#import "/lib.typ": *\n' + setup + body, tmp_path / "out.pdf")
+        assert result.returncode == 0, result.stderr
