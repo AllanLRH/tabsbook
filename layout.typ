@@ -498,7 +498,7 @@
   let segments = cells.map(_ => ())
   let hlines = ()
 
-  // Vertical rules: `shown(rule, y)` says whether one is visible in a row, where
+  // Vertical rules: `is-shown(rule.x, rule.start, rule.end, y)` says whether one is visible in a row, where
   // merged cells hide it. `gaps` holds the space it leaves at the top and bottom
   // of each row, or `none` where nothing interrupts it. One at the far side of a
   // gutter is left to Typst.
@@ -519,9 +519,9 @@
       gaps: ((top: none, bottom: none),) * nrows,
     )
   }).filter(rule => rule.stroke != none)
-  let shown(rule, y) = {
-    let x = rule.x
-    rule.start <= y and y < rule.end and (x == 0 or x >= ncols or slots.at(_key(x - 1, y)) != slots.at(_key(x, y)))
+  // `rule.gaps` is long, and Typst hashes all arguments. So only what is needed.
+  let is-shown(x, start, end, y) = {
+    start <= y and y < end and (x == 0 or x >= ncols or slots.at(_key(x - 1, y)) != slots.at(_key(x, y)))
   }
 
   let by-row = (:)
@@ -625,7 +625,7 @@
       for (n, vrule) in vrules.enumerate() {
         let x = vrule.x
         if x < start or x > end or (x == start and left > 0pt) or (x == end and right > 0pt) { continue }
-        let (up, down) = (shown(vrule, y - 1), shown(vrule, y))
+        let (up, down) = (is-shown(vrule.x, vrule.start, vrule.end, y - 1), is-shown(vrule.x, vrule.start, vrule.end, y))
         if up and down and vrule.stroke.thickness > rule.stroke.thickness {
           cuts.push((x: x, gap: options.midrule.below.to-absolute() + vrule.stroke.thickness / 2))
           continue
@@ -725,7 +725,7 @@
   let table-inset = _per-cell(it.inset)
   // The first of these that says something about the side. Typst's default of 5pt
   // can't be told apart from nothing, so for the table it counts as nothing.
-  let inset-of(own, cell, side) = {
+  let find-inset(own, cell, side) = {
     let from-table = _side(table-inset(cell.x, cell.y), side)
     if from-table != auto and from-table + 0% + 0pt == 0% + 5pt { from-table = auto }
     let value = (_side(own, side), _side(table.cell.inset, side), from-table, _side(options.inset, side))
@@ -735,25 +735,37 @@
     value.ratio + value.length.to-absolute()
   }
 
+  // Nearly all cells have no inset of their own, and get that of their column.
+  let of-column = if type(it.inset) != function {
+    range(ncols).map(x => {
+      let sides = (:)
+      for side in ("left", "right", "top", "bottom") { sides.insert(side, find-inset(auto, (x: x, y: 0), side)) }
+      sides
+    })
+  }
+  let inset-of(own, cell, side) = if own == auto and of-column != none { of-column.at(cell.x).at(side) } else {
+    find-inset(own, cell, side)
+  }
+
   // Rows where a vertical rule has to leave space get a piece drawn in the cell
   // beside it. Typst draws it in the other rows.
   let or-zero(gap) = if gap == none { 0pt } else { gap }
   let uprights = cells.map(_ => ())
-  let is-gapped(rule, y) = rule.gaps.at(y) != (top: none, bottom: none)
+  let no-gap = (top: none, bottom: none)
   // In a row that breaks, a cell only reaches its first page. Typst draws the line
   // there too, without the space.
   for (number, rule) in vrules.enumerate() {
     // How far to reach over the gutter to the next row, if nothing is in the way.
-    let bridge(y) = if y < 0 or y + 1 >= nrows or not shown(rule, y) or not shown(rule, y + 1) { 0pt } else if (
+    let bridge(y) = if y < 0 or y + 1 >= nrows or not is-shown(rule.x, rule.start, rule.end, y) or not is-shown(rule.x, rule.start, rule.end, y + 1) { 0pt } else if (
       y + 1 in split or repeats.any(group => y + 1 == if group.header { group.start } else { group.end })
     ) { 0pt } else if (
       rule.gaps.at(y).bottom != none or rule.gaps.at(y + 1).top != none
     ) { 0pt } else { _row-gutter-after(it.row-gutter, y) }
-    let rows = range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y))
+    let rows = range(rule.start, calc.min(rule.end, nrows)).filter(y => is-shown(rule.x, rule.start, rule.end, y))
     // The cells to draw in. They have to end where the space is, which a merged one
     // may not. One that covers more rows takes care of them all.
     let hosts = (:)
-    for y in rows.filter(y => y not in broken and (in-pieces or is-gapped(rule, y))) {
+    for y in rows.filter(y => y not in broken and (in-pieces or rule.gaps.at(y) != no-gap)) {
       let gap = rule.gaps.at(y)
       let host = (rule.x, rule.x - 1)
         .filter(x => 0 <= x and x < ncols)
@@ -774,7 +786,7 @@
     // Typst's lines stick out by half their weight. A piece that meets one stops
     // before that, as an overlap would show in a transparent colour.
     let reach(y, next) = {
-      let meets = 0 <= next and next < nrows and shown(rule, next) and is-native(next)
+      let meets = 0 <= next and next < nrows and is-shown(rule.x, rule.start, rule.end, next) and is-native(next)
       let open = if next > y { rule.gaps.at(y).bottom } else { rule.gaps.at(y).top } == none
       // Of two pieces that meet, the upper one crosses the gutter.
       let across = if next > y or meets { bridge(calc.min(y, next)) } else { 0pt }
@@ -875,7 +887,9 @@
   let whole-inset(id, own) = {
     let cell = cells.at(id)
     let inset = (:)
-    for side in ("left", "right", "top", "bottom") { inset.insert(side, inset-of(own, cell, side)) }
+    if own == auto and of-column != none { inset = of-column.at(cell.x) } else {
+      for side in ("left", "right", "top", "bottom") { inset.insert(side, inset-of(own, cell, side)) }
+    }
     inset.top += extra-top.at(cell.y)
     inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
     inset
