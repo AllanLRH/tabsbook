@@ -1,0 +1,368 @@
+// The show rule behind `booktabs`. Three passes over a table with markers:
+//   1. `_read` finds the position of every cell and marker.
+//   2. `rebuild` turns the markers into extra inset and drawn rules.
+//   3. `rebuild` emits the children again, in their original order.
+
+// LaTeX's row height (a 0.84em/0.36em strut at 10pt/12pt) seen from Typst's text
+// box, which runs from the baseline to a cap height of 0.683em, and \tabcolsep.
+#let _latex-inset = (left: 6pt, right: 6pt, top: 0.157em, bottom: 0.36em)
+
+// Neighbouring pieces of one rule overlap by this much, so no hairline gap shows.
+#let _overlap = 0.1pt
+
+#let _html() = dictionary(std).at("target", default: () => "paged")() == "html"
+
+#let _is-group(child) = child.func() in (table.header, table.footer)
+
+/// The settings in a marker made by `_marker` in lib.typ, or `none` for any
+/// other child.
+#let _marker-of(child) = {
+  if child.func() != table.hline or not child.has("label") { return none }
+  let name = str(child.label)
+  if not name.starts-with("tabsbook:") { return none }
+  let marker = json(bytes(name.slice("tabsbook:".len())))
+  for (key, value) in marker {
+    if value == "auto" { marker.insert(key, auto) } else if type(value) == array {
+      marker.insert(key, value.at(0) * 1pt + value.at(1) * 1em)
+    }
+  }
+  let fields = child.fields()
+  (
+    ..marker,
+    stroke: fields.at("stroke", default: auto),
+    start: fields.at("start", default: 0),
+    end: fields.at("end", default: none),
+  )
+}
+
+#let _key(x, y) = str(x) + "," + str(y)
+
+/// Positions of all cells and markers, following Typst's own placement
+/// (`resolve_cellgrid` in typst-library/src/layout/grid/resolve.rs).
+///
+/// Returns `cells` and `markers` in document order, `slots` from "x,y" to an
+/// index into `cells`, the `groups` (header or footer, with first and last + 1
+/// row, or `none`) by child index, and the number of rows.
+#let _read(children, ncols) = {
+  let cells = ()
+  let markers = ()
+  let slots = (:)
+  let groups = ()
+  let group-rows = ()
+  let auto-index = 0
+
+  for (number, child) in children.enumerate() {
+    let grouped = _is-group(child)
+    let index = auto-index
+    let first-row = 0
+    if grouped {
+      first-row = calc.ceil(index / ncols)
+      while range(ncols).any(x => _key(x, first-row) in slots) { first-row += 1 }
+      index = first-row * ncols
+    }
+    let (start, end) = (none, none)
+    let had-auto = false
+
+    for item in if grouped { child.children } else { (child,) } {
+      let marker = _marker-of(item)
+      if marker != none {
+        // Below rows that are entirely covered from above, as for `table.hline`.
+        if calc.rem(index, ncols) == 0 {
+          let row = calc.quo(index, ncols)
+          while range(ncols).all(x => {
+            let id = slots.at(_key(x, row), default: none)
+            id != none and cells.at(id).y < row
+          }) { row += 1 }
+          index = row * ncols
+        }
+        markers.push((..marker, y: calc.ceil(index / ncols)))
+        continue
+      }
+      if item.func() in (table.hline, table.vline) { continue }
+
+      let fields = if item.func() == table.cell { item.fields() } else { (:) }
+      let colspan = fields.at("colspan", default: 1)
+      let rowspan = fields.at("rowspan", default: 1)
+      let x = fields.at("x", default: auto)
+      let y = fields.at("y", default: auto)
+      if x == auto and y == auto {
+        had-auto = true
+        while true {
+          (x, y) = (calc.rem(index, ncols), calc.quo(index, ncols))
+          if _key(x, y) in slots { index += 1 } else if y in group-rows {
+            index = (y + 1) * ncols
+          } else { break }
+        }
+        index += if colspan == ncols { colspan * rowspan } else { colspan }
+      } else if y == auto {
+        y = first-row
+        while _key(x, y) in slots or y in group-rows { y += 1 }
+      } else if x == auto {
+        x = range(ncols).find(x => _key(x, y) not in slots)
+        // The row is full. Typst reports it when it lays out the rebuilt table.
+        if x == none { x = 0 }
+      }
+
+      for row in range(y, y + rowspan) {
+        for column in range(x, x + colspan) { slots.insert(_key(column, row), cells.len()) }
+      }
+      cells.push((x: x, y: y, colspan: colspan, rowspan: rowspan))
+      start = if start == none { y } else { calc.min(start, y) }
+      end = if end == none { y + rowspan } else { calc.max(end, y + rowspan) }
+    }
+
+    if grouped {
+      if start == none { (start, end, had-auto) = (first-row, first-row + 1, true) }
+      group-rows += range(start, end)
+      groups.push((number: number, header: child.func() == table.header, start: start, end: end))
+      if had-auto { auto-index = end * ncols }
+    } else { auto-index = index }
+  }
+
+  let ends = cells.map(cell => cell.y + cell.rowspan) + groups.map(group => group.end)
+  (cells: cells, markers: markers, slots: slots, groups: groups, nrows: calc.max(0, ..ends))
+}
+
+/// The first of several strokes, with what it leaves open filled in from the rest.
+#let _merge-strokes(..layers) = {
+  let layers = layers.pos().filter(layer => layer not in (auto, none)).map(stroke)
+  let pick(get) = layers.map(get).find(value => value != auto)
+  let picked = (
+    paint: pick(s => s.paint),
+    thickness: pick(s => s.thickness),
+    cap: pick(s => s.cap),
+    dash: pick(s => s.dash),
+  )
+  picked.thickness = if picked.thickness == none { 1pt } else { picked.thickness.to-absolute() }
+  for (name, value) in picked { if value == none { let _ = picked.remove(name) } }
+  stroke(picked)
+}
+
+/// One side of an inset given as a single value or a dictionary, else `auto`.
+#let _side(inset, side) = {
+  if type(inset) != dictionary { return inset }
+  let axis = if side in ("left", "right") { "x" } else { "y" }
+  inset.at(side, default: inset.at(axis, default: inset.at("rest", default: auto)))
+}
+
+/// `inset` as a function of the cell's column and row.
+#let _per-cell(inset) = if type(inset) == function { inset } else if type(inset) == array {
+  (x, y) => if inset.len() > 0 { inset.at(calc.rem(x, inset.len())) } else { auto }
+} else { (x, y) => inset }
+
+/// The width of the gutter after a column.
+#let _gutter-after(gutters, column) = {
+  if type(gutters) != array or gutters.len() == 0 { return 0pt }
+  let gutter = gutters.at(calc.min(column, gutters.len() - 1))
+  if gutter == auto { return 0pt }
+  assert(
+    type(gutter) != fraction and (gutter + 0%).ratio == 0%,
+    message: "tabsbook: a rule can't be drawn across a column-gutter of " + repr(gutter) + ", use a length",
+  )
+  (gutter + 0% + 0pt).length.to-absolute()
+}
+
+/// Space above a set of markers sharing a boundary, their rules, their
+/// thickness, and the space below. `addlinespace` replaces the rule's space on
+/// its side.
+#let _spacing(markers, options) = {
+  let is-rule(marker) = marker.kind != "addlinespace"
+  let sum(spaces) = spaces
+    .map(space => if space.amount == auto { options.line-space } else { space.amount }.to-absolute())
+    .sum(default: 0pt)
+
+  let first = markers.position(is-rule)
+  if first == none { return (above: sum(markers), rules: (), thickness: 0pt, below: 0pt) }
+  let count = markers.filter(is-rule).len()
+  let last = first + count
+  let rules = markers.slice(first, last)
+  assert(
+    rules.all(is-rule) and (count == 1 or rules.all(rule => rule.kind == "cmidrule")),
+    message: "tabsbook: two rules between the same rows ("
+      + markers.map(marker => marker.kind).join(", ") + "). Only cmidrules can share a line",
+  )
+
+  rules = rules.map(rule => {
+    let default = options.at(rule.kind)
+    let given = if rule.stroke == auto { default.stroke } else { rule.stroke }
+    let line = if given != none { _merge-strokes(given, default.stroke, table.hline.stroke) }
+    let or-default(side) = if rule.at(side) == auto { default.at(side) } else { rule.at(side) }.to-absolute()
+    (..rule, stroke: line, above: or-default("above"), below: or-default("below"))
+  })
+  let (before, after) = (markers.slice(0, first), markers.slice(last))
+  (
+    above: if before.len() > 0 { sum(before) } else { calc.max(..rules.map(rule => rule.above)) },
+    rules: rules,
+    thickness: calc.max(..rules.map(rule => if rule.stroke == none { 0pt } else { rule.stroke.thickness })),
+    below: if after.len() > 0 { sum(after) } else { calc.max(..rules.map(rule => rule.below)) },
+  )
+}
+
+/// Rebuild a table that contains markers, and return any other table unchanged.
+/// The latter is also what stops the show rule from recursing.
+#let rebuild(options, it) = {
+  let children = it.children
+  let is-marked-item(child) = _marker-of(child) != none
+  let is-marked(child) = if _is-group(child) { child.children.any(is-marked-item) } else { is-marked-item(child) }
+  if not children.any(is-marked) { return it }
+
+  let ncols = calc.max(1, it.columns.len())
+  let (cells, markers, slots, groups, nrows) = _read(children, ncols)
+
+  // Fill empty slots, so that every row next to a rule has cells to hold the
+  // space and the rule. Typst would do the same when laying out the table.
+  let fillers = ()
+  for y in range(nrows) {
+    for x in range(ncols) {
+      if _key(x, y) not in slots {
+        slots.insert(_key(x, y), cells.len())
+        cells.push((x: x, y: y, colspan: 1, rowspan: 1))
+        fillers.push((x: x, y: y))
+      }
+    }
+  }
+
+  let extra-top = (0pt,) * nrows
+  let extra-bottom = (0pt,) * nrows
+  let outer = (top: 0pt, bottom: 0pt)
+  let segments = cells.map(_ => ())
+  let hlines = ()
+
+  let by-row = (:)
+  for marker in markers {
+    let y = str(marker.y)
+    by-row.insert(y, by-row.at(y, default: ()) + (marker,))
+  }
+  for (y, markers) in by-row {
+    let y = int(y)
+    let (above, rules, thickness, below) = _spacing(markers, options)
+    let half = thickness / 2
+
+    // A rule after a header or before a footer lies inside it, together with all
+    // of its space, so that both are repeated on every page. Any other rule sits
+    // on the boundary, with the space shared between the rows.
+    let inside = if y == 0 or y == nrows { none } else if groups.any(g => g.header and g.end == y) {
+      "header"
+    } else if groups.any(g => not g.header and g.start == y) { "footer" }
+    if inside == "header" { extra-bottom.at(y - 1) += above + thickness + below } else if inside == "footer" {
+      extra-top.at(y) += above + thickness + below
+    } else {
+      if y == 0 { outer.top += above } else { extra-bottom.at(y - 1) += above + half }
+      if y == nrows { outer.bottom += below } else { extra-top.at(y) += half + below }
+    }
+
+    for rule in rules.filter(rule => rule.stroke != none) {
+      let start = rule.start
+      let end = if rule.end == none { ncols } else { rule.end }
+      assert(end <= ncols, message: "tabsbook: cmidrule(" + str(start) + ", " + str(end) + ") in a table with " + str(ncols) + " columns")
+      let amount(trim) = if trim == none { 0pt } else if trim == auto { options.trim.to-absolute() } else { trim.to-absolute() }
+      let left = amount(rule.at("left", default: none))
+      let right = amount(rule.at("right", default: none))
+
+      if inside == none and left == 0pt and right == 0pt {
+        hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke))
+        continue
+      }
+
+      // Drawn in pieces, one in each cell along the rule.
+      let x = start
+      while x < end {
+        let over = if y > 0 { slots.at(_key(x, y - 1)) }
+        let under = if y < nrows { slots.at(_key(x, y)) }
+        if over == under { x += 1; continue } // a merged cell crosses the rule
+        let hosts = if inside == "header" { (over,) } else { (under, over) }
+        let host = hosts.find(id => id != none and cells.at(id).x == x and x + cells.at(id).colspan <= end)
+        assert(
+          host != none,
+          message: "tabsbook: cmidrule(" + str(start) + ", " + str(end)
+            + ") starts or ends inside a merged cell, so it can't be drawn there",
+        )
+        let next = x + cells.at(host).colspan
+        // Typst's own lines stick out by half their weight, so untrimmed ends do too.
+        let overhang = -rule.stroke.thickness / 2
+        segments.at(host).push((
+          side: if host == under { "top" } else { "bottom" },
+          offset: if inside == "header" { below + half } else if inside == "footer" { above + half } else { 0pt },
+          left: if x != start { 0pt } else if left == 0pt { overhang } else { left },
+          right: if next != end { -_gutter-after(it.column-gutter, next - 1) - _overlap } else if right == 0pt {
+            overhang
+          } else { right },
+          stroke: rule.stroke,
+        ))
+        x = next
+      }
+    }
+  }
+
+  let table-inset = _per-cell(it.inset)
+  // The first of these that says something about the side. Typst's default of 5pt
+  // can't be told apart from nothing, so for the table it counts as nothing.
+  let inset-of(own, cell, side) = {
+    let from-table = _side(table-inset(cell.x, cell.y), side)
+    if from-table != auto and from-table + 0% + 0pt == 0% + 5pt { from-table = auto }
+    let value = (_side(own, side), _side(table.cell.inset, side), from-table, _side(options.inset, side))
+      .find(value => value not in (auto, none))
+    if value == none { value = _latex-inset.at(side) }
+    let value = value + 0% + 0pt
+    value.ratio + value.length.to-absolute()
+  }
+
+  let html = _html()
+  let emit(id, item) = {
+    let cell = cells.at(id)
+    let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
+    let body = fields.remove("body")
+    let label = fields.remove("label", default: none)
+    let inset = (:)
+    for side in ("left", "right", "top", "bottom") {
+      inset.insert(side, inset-of(fields.at("inset", default: auto), cell, side))
+    }
+    inset.top += extra-top.at(cell.y)
+    inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
+
+    let drawn = if not html {
+      for segment in segments.at(id) {
+        let down = if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset }
+        // ponytail: a percentage inset is relative to the cell but resolves
+        // against its content here, so trimmed rules are slightly off with one.
+        place(
+          std.left + if segment.side == "top" { top } else { bottom },
+          dx: segment.left - inset.left,
+          dy: down,
+          line(length: 100% + inset.left + inset.right - segment.left - segment.right, stroke: segment.stroke),
+        )
+      }
+    }
+    let result = table.cell(..fields, inset: inset, if drawn == none { body } else { drawn + body })
+    if label == none { result } else { [#result#label] }
+  }
+
+  // The children again, in order. Markers go and cells get their new inset.
+  let id = 0
+  let filler-id = cells.len() - fillers.len()
+  let filler-cells = fillers.enumerate().map(((n, at)) => (y: at.y, cell: emit(filler-id + n, table.cell(..at)[])))
+  let rebuilt = ()
+  for (number, child) in children.enumerate() {
+    let group = groups.find(group => group.number == number)
+    let items = ()
+    for item in if group != none { child.children } else { (child,) } {
+      if _marker-of(item) != none { continue }
+      if item.func() in (table.hline, table.vline) { items.push(item); continue }
+      items.push(emit(id, item))
+      id += 1
+    }
+    if group == none { rebuilt += items; continue }
+    let within(y) = group.start <= y and y < group.end
+    items += filler-cells.filter(filler => within(filler.y)).map(filler => filler.cell)
+    let fields = child.fields()
+    for name in ("children", "label") { let _ = fields.remove(name, default: none) }
+    rebuilt.push((child.func())(..fields, ..items))
+  }
+  let in-group(y) = groups.any(group => group.start <= y and y < group.end)
+  rebuilt += filler-cells.filter(filler => not in-group(filler.y)).map(filler => filler.cell)
+
+  let fields = it.fields()
+  for name in ("children", "label", "stroke") { let _ = fields.remove(name, default: none) }
+  let result = table(..fields, stroke: none, ..rebuilt, ..hlines)
+  if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else { pad(..outer, result) }
+}
