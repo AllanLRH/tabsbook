@@ -599,6 +599,42 @@ def test_fills_end_at_the_rules(fill, tmp_path):
     assert not any(0.15 < abs(rule - edge) < 5 for rule in lines for edge in edges)
 
 
+@pytest.mark.parametrize(
+    "cells, rule",
+    [
+        # Along the cells above, a dead end. It has to change over to those below.
+        ("table.cell(colspan: 2)[a], [b], RULE [c], table.cell(colspan: 2)[d]", (0, 1)),
+        ("[a], table.cell(colspan: 2)[b], RULE table.cell(colspan: 2)[c], [d]", (0, 2)),
+        ("table.header([a], table.cell(colspan: 2)[b]), RULE [c], [d], [e]", (0, 2)),
+        ("[a], [b], [c], RULE table.footer(table.cell(colspan: 2)[d], [e])", (0, 1)),
+    ],
+)
+@pytest.mark.parametrize("options", ["", "row-gutter: 6pt,"])
+def test_rules_next_to_merged_cells(cells, rule, options, typeset):
+    start, end = rule
+    table = cells.replace("RULE", f"cmidrule({start}, {end}, trim: 2pt),")
+    [page] = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: (1cm, 1cm, 1cm), {options} toprule(), {table}, bottomrule())"
+    )
+    _, trimmed, _ = page["rules"]
+    centimetre = 28.346
+    assert trimmed[:2] == pytest.approx(
+        [start * centimetre + 2, end * centimetre - 2], abs=0.01
+    )
+
+
+def test_vertical_rules_end_where_they_should_beside_merged_cells(typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 3, table.vline(x: 1, start: 2), toprule(), [a], [b], [1],"
+        " table.cell(rowspan: 2)[c], table.cell(rowspan: 2)[d], [2], [3], bottomrule())"
+    )
+    baseline = next(y for text, _, y in page["words"] if text == "2")
+    # Row 2 and 3 are merged beside the rule, so there is no cell it could be drawn in.
+    assert min(y0 for _, y0, _, _ in page["verticals"]) > baseline
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP

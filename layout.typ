@@ -462,30 +462,49 @@
         continue
       }
 
-      // Drawn in pieces, one in each cell along the rule.
-      let x = start
-      while x < end {
+      let gutter = if y > 0 { _row-gutter-after(it.row-gutter, y - 1) } else { 0pt }
+      // Drawn in pieces, in cells that together are as long as the rule. The cell
+      // above goes first: at a page break, the rule stays below its row. Not if that
+      // row breaks itself, as the cell may end on an earlier page, nor over a gutter,
+      // as Typst draws a rule at the lower end of that.
+      let under-first = inside == "footer" or (
+        inside == none and (y - 1 in broken or gutter != 0pt)
+      )
+      // From the right: the cell to use at each column, if the end can be reached.
+      let way = (str(end): none)
+      for x in range(start, end).rev() {
         let over = if y > 0 { slots.at(_key(x, y - 1)) }
         let under = if y < nrows { slots.at(_key(x, y)) }
-        if over == under { x += 1; continue } // a merged cell crosses the rule
-        // The cell above, if there is one: at a page break, the rule stays below its
-        // row. Not if that row breaks itself, as the cell may end on an earlier page,
-        // nor over a gutter, as Typst draws a rule at the lower end of that.
-        let hosts = if inside == "header" { (over,) } else if inside == "footer" or (
-          y - 1 in broken or (y > 0 and _row-gutter-after(it.row-gutter, y - 1) != 0pt)
-        ) { (under, over) } else { (over, under) }
-        let host = hosts.find(id => id != none and cells.at(id).x == x and x + cells.at(id).colspan <= end)
-        assert(
-          host != none,
-          message: "tabsbook: cmidrule(" + str(start) + ", " + str(end)
-            + ") starts or ends inside a merged cell, so it can't be drawn there",
-        )
+        if over == under { // a merged cell crosses the rule
+          if str(x + 1) in way { way.insert(str(x), none) }
+          continue
+        }
+        let host = (if under-first { (under, over) } else { (over, under) }).find(id => (
+          id != none and cells.at(id).x == x and str(x + cells.at(id).colspan) in way
+        ))
+        if host != none { way.insert(str(x), host) }
+      }
+      assert(
+        str(start) in way,
+        message: "tabsbook: cmidrule(" + str(start) + ", " + str(end)
+          + ") starts or ends inside a merged cell, so it can't be drawn there",
+      )
+      let x = start
+      while x < end {
+        let host = way.at(str(x))
+        if host == none { x += 1; continue }
         let next = x + cells.at(host).colspan
+        let is-under = cells.at(host).y == y
+        // Next to a header or footer, all of the space is in its cells. Seen from the
+        // other side, the rule is that much further away, and beyond the gutter.
+        let offset = if inside == "header" { below + half } else if inside == "footer" { above + half } else { 0pt }
         // Typst's own lines stick out by half their weight, so untrimmed ends do too.
         let overhang = -rule.stroke.thickness / 2
         segments.at(host).push((
-          side: if host == under { "top" } else { "bottom" },
-          offset: if inside == "header" { below + half } else if inside == "footer" { above + half } else { 0pt },
+          side: if is-under { "top" } else { "bottom" },
+          offset: if inside == none { if is-under { 0pt } else { -gutter } } else if is-under == (inside == "footer") {
+            offset
+          } else { -offset - gutter },
           left: if x != start { 0pt } else if left == 0pt { overhang } else { left },
           right: if next != end { -_gutter-after(it.column-gutter, next - 1) - _overlap } else if right == 0pt {
             overhang
@@ -533,7 +552,10 @@
         .map(x => slots.at(_key(x, y)))
         .filter(id => {
           let cell = cells.at(id)
-          (gap.top == none or cell.y == y) and (gap.bottom == none or cell.y + cell.rowspan == y + 1)
+          let end = cell.y + cell.rowspan
+          (gap.top == none or cell.y == y) and (gap.bottom == none or end == y + 1) and (
+            range(cell.y, end).all(y => y in rows)
+          )
         })
         .sorted(key: id => cells.at(id).rowspan)
         .at(0, default: none)
