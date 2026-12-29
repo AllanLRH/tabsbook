@@ -430,11 +430,12 @@
   // Rows that break across pages need care next to vertical and trimmed rules. So
   // do page breaks at a rule, next to a header or footer that is repeated there.
   let repeats = groups.filter(group => children.at(group.number).fields().at("repeat", default: true))
-  // Whether a header starts at `y` that is repeated below another one, not instead of it.
+  // Whether a header starts at `y` that is repeated below another one, not instead of
+  // it. Not after a merged cell, which could leave the rule on an earlier page.
   let level(group) = children.at(group.number).fields().at("level", default: 1)
   let is-sub-header(y) = groups.any(group => group.header and group.start == y and repeats.any(other => (
     other.header and other.end < y and level(other) < level(group)
-  )))
+  ))) and range(ncols).all(x => cells.at(slots.at(_key(x, y - 1))).rowspan == 1)
   let has-breaks = repeats.len() > 0 or it.row-gutter.len() > 0
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
@@ -442,7 +443,8 @@
       is-sub-header(int(y)) or groups.all(group => int(y) not in (group.start, group.end))
     )
     let is-rule(marker) = marker.kind != "addlinespace"
-    if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
+    // Over a gutter, vertical rules reach for the next row, which has to be there.
+    if vrules.len() > 0 and it.row-gutter.len() > 0 { range(int(y) - 2, int(y) + 2) } else if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
   let table-id = here()
   let (broken, split) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: ()) }
@@ -458,7 +460,8 @@
     // header or footer with a fill, which would show on the wrong side of the rule.
     // One above a header that is repeated below another lies in the row before it, or it
     // would double the rule of the other.
-    let inside = if y == 0 or y == nrows { none } else if is-sub-header(y) or groups.any(g => g.header and g.end == y) {
+    let is-above-sub = is-sub-header(y)
+    let inside = if y == 0 or y == nrows { none } else if is-above-sub or groups.any(g => g.header and g.end == y) {
       if not is-filled(y - 1) { "header" }
     } else if groups.any(g => not g.header and g.start == y) { if not is-filled(y) { "footer" } }
     if inside == "header" { extra-bottom.at(y - 1) += above + thickness + below } else if inside == "footer" {
@@ -471,7 +474,7 @@
     // At a page break, a rule would double the one of the repeated header or footer.
     // It goes to the end of the page, where Typst's closing rule covers it.
     let at-break = has-breaks and y in split
-    if at-break and (y - 1 in broken or inside == "header" or repeats.any(group => not group.header)) { rules = () }
+    if at-break and (y - 1 in broken or is-above-sub or repeats.any(group => not group.header)) { rules = () }
 
     // Typst repeats the rules above and below a row that breaks on each of its pages.
     let is-repeated = repeats.len() > 0 and (y in broken or y - 1 in broken)
@@ -514,7 +517,7 @@
     }
 
     for (start, end, left, right, ..rule) in pieces {
-      if inside == none and left == 0pt and right == 0pt and not at-break and not is-repeated {
+      if inside == none and left == 0pt and right == 0pt and not at-break and not is-repeated and not is-above-sub {
         hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke))
         continue
       }
@@ -525,7 +528,7 @@
       // row breaks itself, as the cell may end on an earlier page, nor over a gutter,
       // as Typst draws a rule at the lower end of that.
       let under-first = inside == "footer" or (
-        inside == none and not at-break and (y - 1 in broken or it.row-gutter.len() > 0)
+        inside == none and not at-break and not is-above-sub and (y - 1 in broken or it.row-gutter.len() > 0)
       )
       // From the right: the cell to use at each column, if the end can be reached.
       let way = (str(end): none)
@@ -604,6 +607,8 @@
   for (number, rule) in vrules.enumerate() {
     // How far to reach over the gutter to the next row, if nothing is in the way.
     let bridge(y) = if y < 0 or y + 1 >= nrows or not shown(rule, y) or not shown(rule, y + 1) { 0pt } else if (
+      y + 1 in split or repeats.any(group => y + 1 == if group.header { group.start } else { group.end })
+    ) { 0pt } else if (
       rule.gaps.at(y).bottom != none or rule.gaps.at(y + 1).top != none
     ) { 0pt } else { _row-gutter-after(it.row-gutter, y) }
     let rows = range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y))

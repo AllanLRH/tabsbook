@@ -496,9 +496,11 @@ def test_relative_text_sizes_apply_once(rule, order, typeset):
 
 @pytest.mark.parametrize("vline", ["", "table.vline(x: 1), "])
 @pytest.mark.parametrize("footer", ["", "midrule(), table.footer([f], [g]), "])
-def test_rules_above_headers_repeated_below_another(vline, footer, typeset):
+@pytest.mark.parametrize("fill", ["none", "silver"])
+def test_rules_above_headers_repeated_below_another(vline, footer, fill, typeset):
     def section(name):
-        rows = ", ".join(f"[{name}{n}], [x]" for n in range(6))
+        rows = ", ".join(f"[{name}{n}], [x]" for n in range(5))
+        rows += f", table.cell(fill: {fill})[{name}5], [x]"
         return (
             f"midrule(), table.header(level: 2, [Sub], [{name}]), midrule(), {rows}, "
         )
@@ -517,12 +519,29 @@ def test_rules_above_headers_repeated_below_another(vline, footer, typeset):
         raise
     assert len(pages) > 2 * len(heights)
     for number, page in enumerate(pages, 1):
-        ys = [y for _, _, y, _ in page["rules"]]
+        ys = [y for _, _, y, weight in page["rules"] if weight < 2]  # not the fills
         assert all(b - a > 8 for a, b in pairwise(ys)), f"page {number}: {ys}"
         words = [(text, y) for text, _, y in page["words"]]
         if ("Main", words[0][1]) in words and len(words) > 4:
             second = min(y for _, y in words if y > words[0][1] + 1)
             assert any(words[0][1] < y < second for y in ys), f"page {number}"
+
+
+def test_vertical_rules_stay_on_the_page_with_row_gutters(typeset):
+    rows = ", ".join(
+        f"[r{n}], [s{n}]" + (", midrule()" if n in (2, 5, 7) else "") for n in range(12)
+    )
+    table = "#table(columns: 2, row-gutter: 4pt, table.vline(x: 1), toprule(),"
+    table += f" table.header([M], [m]), midrule(), {rows}, bottomrule())\n"
+    heights = range(100, 190, 7)
+    source = SETUP + "#show: booktabs\n"
+    source += "".join(f"#page(height: {height}pt)[{table}]\n" for height in heights)
+    pages = typeset(source)
+    assert len(pages) > 2 * len(heights)
+    for number, page in enumerate(pages, 1):
+        ys = [y for _, _, y, _ in page["rules"]]
+        for _, start, end, _ in page["verticals"]:
+            assert min(ys) - 0.5 < start < end < max(ys) + 0.5, f"page {number}"
 
 
 def test_trimmed_rules_after_a_fractional_row_gutter(typeset):
