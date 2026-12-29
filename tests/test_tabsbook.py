@@ -760,13 +760,13 @@ def test_a_rule_below_a_broken_row_is_drawn_once(typeset):
 
 def test_empty_rows_are_as_high_as_others(typeset):
     heights = []
-    for cell in ("[]", "[x]"):
+    for cell in ("[]", "[ ]", "[x]"):
         [page] = typeset(
             SETUP
             + f"#show: booktabs\n#table(columns: 2, toprule(), [a], [b], {cell}, {cell}, midrule(), [c], [d], bottomrule())"
         )
         heights.append([rule[2] for rule in page["rules"]])
-    assert heights[0] == pytest.approx(heights[1], abs=0.01)
+    assert heights[0] == heights[1] == pytest.approx(heights[2], abs=0.01)
 
 
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):

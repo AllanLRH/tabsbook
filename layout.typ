@@ -673,7 +673,7 @@
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
     let body = fields.remove("body")
-    if body == [] and not html and id < first-filler and cell.rowspan == 1 { body = block(height: line-height) }
+    if body in ([], [ ]) and not html and id < first-filler and cell.rowspan == 1 { body = block(height: line-height) }
     let label = fields.remove("label", default: none)
     let inset = (:)
     for side in ("left", "right", "top", "bottom") {
