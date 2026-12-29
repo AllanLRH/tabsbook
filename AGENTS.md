@@ -76,9 +76,12 @@ No error, but the table has a grid or lacks spacing: `#show: booktabs` is missin
 
 - `lib.typ`: the public commands. Each returns a `table.hline` whose label carries its settings as JSON.
 - `layout.typ`: the show rule that replaces them.
+- `tests/fuzz.py`: checks on random tables.
 - `tests/cases/*.tex` and `*.typ`: the same table in both languages. `tests/reference/*.json`: measurements of the LaTeX output, committed.
 
 Run `just test` after every change, and `just compare <name>` to look at a case. After adding or changing a `.tex` file, run `just reference`. After changing spacing or `docs/`, run `just docs`, which also writes `docs/stations/measurements.json`; a test compares it with the README. Never edit the JSON by hand or loosen the tolerance to make a test pass.
+
+After changing `layout.typ`, also run `just fuzz`. It checks 100 random tables: against Typst's own, and for doubled rules and lost text. A failure prints the number of its case and the paths of its sources in `tests/out/fuzz/`; `just fuzz <number>` repeats that case. The number only stands for the same table as long as `tests/fuzz.py` stays the same, so keep the source, and add a small version of it to `tests/test_tabsbook.py` with the fix.
 
 Design decisions that look odd but matter:
 
@@ -88,7 +91,7 @@ Design decisions that look odd but matter:
 - **Rules next to a header or footer are drawn inside its cells**, so the rule and its spacing repeat on every page.
 - **Tall inline maths is measured and its height added to the insets of the whole row.** Typst lets maths stick out of its line, and aligns cells by their tops. Growing one cell would move it off the row's baseline.
 - **Vertical rules are drawn in the cells next to a horizontal rule**, and by Typst in all other rows. A cell can't ask for its height, so `_upright` finds it from the positions of marks it places. Rows that break across pages are found the same way and left to Typst.
-- **`_breaks` finds page and column breaks** from the marks of the rows next to a rule. A rule at a break moves to the end of the page or goes, or it would double the one of the repeated header or footer. Fuzzing against plain Typst tables is the best way to check changes here.
+- **`_breaks` finds page and column breaks** from the marks of the rows next to a rule. A rule at a break moves to the end of the page or goes, or it would double the one of the repeated header or footer. `just fuzz` is the best way to check changes here.
 - **Rules are drawn around a cell by a `show table.cell` rule, not in its body.** Packages such as `zero` read the body to align numbers. Cells that contain a `place`, and all cells on Typst 0.13, still get them in the body. The cell or body is wrapped in a `pad`. Otherwise its text would become a paragraph, with first-line indent and `show par` rules.
 - **`outline.depth` says which table a cell belongs to.** The rule above also sees the cells of nested tables, and those that other show rules make. The property is inherited, readable and of no use in a cell.
 - **`show table.cell: set block(.._bare)`** keeps the document's block settings away from what is drawn in cells. The body of a cell gets them back. Figures set `breakable: false`, so without this their rules end up at the bottom of the page.

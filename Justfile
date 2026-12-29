@@ -9,6 +9,10 @@ default:
 test *args:
     uvx --with pdfplumber pytest -p no:cacheprovider tests {{ args }}
 
+# Try 100 random tables, or those from a number on: just fuzz 1234 500. Repeat one: just fuzz 1234
+fuzz *numbers:
+    TYPST="{{ typst }}" uv run tests/fuzz.py {{ numbers }}
+
 # Measure the LaTeX cases again and save the results (fetches Tectonic with mise)
 reference:
     uv run tests/measure.py
