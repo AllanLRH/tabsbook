@@ -730,6 +730,34 @@ def test_no_double_rules_at_page_breaks_beside_merged_cells(typeset):
             assert min(b - a for a, b in pairwise(heights)) > 10
 
 
+def test_no_rule_below_the_end_of_a_page_with_gutters(typeset):
+    group = (
+        "[a], [b], cmidrule(0, 1), cmidrule(1, 2, trim: 1pt), table.cell(colspan: 2)[c]"
+    )
+    body = ", ".join([group.replace("(0, 1)", "(0, 1, trim: 1pt)")] * 20)
+    for space in range(0, 40, 8):
+        pages = typeset(
+            SETUP + f"#show: booktabs\n#v({space}pt)\n"
+            f"#table(columns: 2, row-gutter: 3pt, toprule(), {body}, bottomrule())"
+        )
+        for page in pages:
+            heights = sorted({round(rule[2], 1) for rule in page["rules"]})
+            # More than the gutter. Typst 0.13 can leave an empty bit of a row last.
+            assert min(b - a for a, b in pairwise(heights)) > 5
+
+
+def test_a_rule_below_a_broken_row_is_drawn_once(typeset):
+    long = r" \ ".join("x" * 20)
+    pages = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: 2, toprule(), [c], [{long}], midrule(),"
+        " [a], [b], midrule(), table.footer([S], [T]), bottomrule())"
+    )
+    assert len(pages) > 1
+    for page in pages[:-1]:
+        assert len({round(rule[2], 1) for rule in page["rules"]}) == 3
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP

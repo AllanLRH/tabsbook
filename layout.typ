@@ -422,11 +422,12 @@
   // Rows that break across pages need care next to vertical and trimmed rules. So
   // do page breaks at a rule, next to a header or footer that is repeated there.
   let repeats = groups.filter(group => children.at(group.number).fields().at("repeat", default: true))
+  let has-breaks = repeats.len() > 0 or it.row-gutter.len() > 0
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
     let is-inner = 0 < int(y) and int(y) < nrows and groups.all(group => int(y) not in (group.start, group.end))
     let is-rule(marker) = marker.kind != "addlinespace"
-    if vrules.len() > 0 or (is-inner and repeats.len() > 0 and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
+    if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
   let table-id = here()
   let (broken, split) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: ()) }
@@ -452,11 +453,11 @@
 
     // At a page break, a rule would double the one of the repeated header or footer.
     // It goes to the end of the page, where Typst's closing rule covers it.
-    let at-break = repeats.len() > 0 and y in split
+    let at-break = has-breaks and y in split
     if at-break and (y - 1 in broken or repeats.any(group => not group.header)) { rules = () }
 
-    // Typst repeats the rule above a row that breaks on each page the row goes on to.
-    let is-repeated = repeats.len() > 0 and y in broken
+    // Typst repeats the rules above and below a row that breaks on each of its pages.
+    let is-repeated = repeats.len() > 0 and (y in broken or y - 1 in broken)
 
     let pieces = ()
     for rule in rules.filter(rule => rule.stroke != none) {
