@@ -453,6 +453,34 @@ def test_things_placed_in_a_cell_are_placed_in_the_whole_cell(typeset):
     assert y["b"] < y["a"] - 15
 
 
+def test_show_rules_can_read_and_replace_cells(typeset):
+    """As the package `zero` does to align numbers."""
+    rule = """#assert(sys.version >= version(0, 14, 0), message: "old Typst")
+        #show table.cell: it => if it.body == [1] {
+          table.cell(x: it.x, y: it.y, inset: it.inset, align: it.align)[one]
+        } else { it }
+    """
+    inner = "table(columns: 2, stroke: none, [1], [n])"
+    own = 'table(columns: 2, toprule(), [1], [m], cmidrule(0, 1, trim: "r"), [1], [1], bottomrule())'
+    table = (
+        "#table(columns: (2cm, 3cm), table.vline(x: 1), toprule(), table.header([1], [h]), midrule(),"
+        f' [1], {inner}, cmidrule(0, 1, trim: "r"), [1], {own}, bottomrule())'
+    )
+    try:
+        [plain] = typeset(SETUP + "#show: booktabs\n" + table)
+        [page] = typeset(SETUP + "#show: booktabs\n" + rule + table)
+    except AssertionError as error:
+        if "old Typst" in str(error):
+            pytest.skip("Typst 0.13 needs the rules in the cells")
+        raise
+    assert [w[0].replace("one", "1") for w in page["words"]] == [
+        w[0] for w in plain["words"]
+    ]
+    assert sum(w[0] == "one" for w in page["words"]) == 7
+    # The nested table gets wider with its text, but no rule is drawn twice.
+    assert len(page["rules"]) == len(plain["rules"])
+
+
 def test_partial_strokes_ignore_line_settings(tmp_path):
     source = SETUP + "#show: booktabs\n#set line(stroke: red)\n"
     result = run(source + f"#table(columns: 3, {RULES})", tmp_path / "out.svg")

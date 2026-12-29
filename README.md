@@ -254,6 +254,8 @@ Typst tags its PDFs for screen readers. When a show rule returns a table, as `bo
 
 [booktyps](https://typst.app/universe/package/booktyps) is [compared above](#compared-with-latex-plain-typst-and-booktyps). [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
 
+To align numbers at the decimal point, use [zero](https://typst.app/universe/package/zero) or [pillar](https://typst.app/universe/package/pillar). The rule commands work inside `ztable(..)` and `pillar.table(..)`. On Typst 0.13, zero and pillar skip the numbers next to trimmed or vertical rules.
+
 ## Development
 
 `just` lists the commands. `just test` needs Typst and [uv](https://docs.astral.sh/uv/). `just reference` rebuilds the LaTeX measurements the tests compare with, and also needs [mise](https://mise.jdx.dev), which fetches Tectonic. `just docs` rebuilds the images and the PDF, and needs mise too. See [AGENTS.md](AGENTS.md) for how the code works.

@@ -317,11 +317,11 @@
     let above = ending.at(str(cell.row - 1), default: none)
     if str(cell.row) not in pages and above != none {
       let (from, down, to) = (above.from, above.down, above.to)
-      // In the next column, a row starts further up than it should. The marks are
-      // inside the cells' insets, and `down` is 100pt below `from`.
+      // In the next column, a row starts further up than it should. `down` is
+      // 100pt below `from`.
       let distance = (down.x - from.x).pt() * (cell.from.x - to.x).pt() + (down.y - from.y).pt() * (cell.from.y - to.y).pt()
       let scale = calc.pow((down.x - from.x).pt(), 2) + calc.pow((down.y - from.y).pt(), 2)
-      if to.page != cell.from.page or distance * 100 < (above.bottom + cell.top - 1pt).pt() * scale {
+      if to.page != cell.from.page or distance * 100 < -scale {
         split.push(cell.row)
       }
     }
@@ -336,14 +336,12 @@
     table: table-id,
     row: cell.y,
     last: cell.y + cell.rowspan - 1,
-    top: (inset.top + 0%).length,
-    bottom: (inset.bottom + 0%).length,
   )
   let mark(name) = [#metadata(value)#label("tabsbook:" + name)]
-  place(std.left + top, mark("from"))
-  place(std.left + top, dy: 100pt, mark("down"))
+  place(std.left + top, dy: -inset.top, mark("from"))
+  place(std.left + top, dy: 100pt - inset.top, mark("down"))
   body
-  place(std.left + bottom, mark("to"))
+  place(std.left + bottom, dy: inset.bottom, mark("to"))
 }
 
 /// The pieces of horizontal rules in a cell. `left` and `width` are the inset and
@@ -351,11 +349,10 @@
 /// hash everything it captures for every cell.)
 #let _draw-segments(segments, inset, left, width, is-rtl) = for segment in segments {
   if is-rtl { (segment.left, segment.right) = (segment.right, segment.left) }
-  let down = if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset }
   place(
     std.left + if segment.side == "top" { top } else { bottom },
     dx: segment.left - left,
-    dy: down,
+    dy: if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset },
     // A trim can be longer than the cell, which only shows once it is laid out.
     layout(size => {
       if size.width.pt() == calc.inf { return } // only measured, as in `rotate(reflow: true)`
@@ -673,6 +670,9 @@
     breakable: block.breakable,
   )
   let html = _html()
+  let has-frame = not html and ("width", "height", "inset", "outset", "stroke", "fill", "radius", "clip").any(name => (
+    block-settings.at(name) not in (_bare.at(name), none, (:))
+  ))
 
   // Make rows with tall inline maths higher, as LaTeX does. The whole row gets the
   // space, so that its text stays on one baseline.
@@ -700,6 +700,42 @@
   let line-height = if not html { measure[x].height }
   let first-filler = cells.len() - fillers.len()
 
+  // Typst 0.13 always needs the drawing in the body. Around it, it can end up on the
+  // page before that of the row.
+  let is-old = sys.version < version(0, 14, 0)
+  let has-placed(item) = {
+    let body = if item.func() == table.cell { item.body } else { item }
+    body.func() == place or body.fields().at("children", default: ()).any(it => it.func() == place)
+  }
+  let is-marked-row(cell) = cell.y in watched or cell.y + cell.rowspan - 1 in watched
+  let is-drawn(id) = not html and (
+    segments.at(id).len() > 0 or uprights.at(id).len() > 0 or is-marked-row(cells.at(id))
+  )
+  // Keeps a line of text from becoming a paragraph beside something placed, with its
+  // indent and show rules.
+  let alone = pad.with(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt)
+  // Add what is drawn in a cell to `body`, which lies `inset` inside the cell.
+  let surround(id, inset, body) = {
+    let cell = cells.at(id)
+    // The cell's width and side insets, seen from its content. A percentage inset
+    // is relative to the whole cell.
+    let (left, right) = (inset.left + 0%, inset.right + 0%)
+    let width = (100% + left.length + right.length) / (1 - (left.ratio + right.ratio) / 100%)
+    let left = width * (left.ratio / 100%) + left.length
+    // In a cell that breaks across pages, what comes before the body ends up on the
+    // first page and what comes after it on the last.
+    let pieces(side) = _draw-segments(segments.at(id).filter(it => it.side == side), inset, left, width, is-rtl)
+    let result = pieces("top")
+    for piece in uprights.at(id) {
+      let dx = if is-rtl { if piece.at-start { width - left } else { -left - piece.gutter } } else if piece.at-start {
+        -left
+      } else { width - left + piece.gutter }
+      result += _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
+    }
+    result += body + pieces("bottom")
+    if is-marked-row(cell) { _mark-row(result, table-id, cell, inset) } else { result }
+  }
+
   let emit(id, item) = {
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
@@ -715,45 +751,41 @@
     inset.top += extra-top.at(cell.y)
     inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
 
-    // The cell's width and side insets, seen from its content. A percentage inset
-    // is relative to the whole cell.
-    let (left, right) = (inset.left + 0%, inset.right + 0%)
-    let width = (100% + left.length + right.length) / (1 - (left.ratio + right.ratio) / 100%)
-    let left = width * (left.ratio / 100%) + left.length
-    // In a cell that breaks across pages, what comes before the body ends up on the
-    // first page and what comes after it on the last.
-    let (before, after) = if html { (none, none) } else { (
-      _draw-segments(segments.at(id).filter(it => it.side == "top"), inset, left, width, is-rtl),
-      _draw-segments(segments.at(id).filter(it => it.side == "bottom"), inset, left, width, is-rtl),
-    ) }
-    if not html {
-      for piece in uprights.at(id) {
-        let dx = if is-rtl { if piece.at-start { width - left } else { -left - piece.gutter } } else if piece.at-start {
-          -left
-        } else { width - left + piece.gutter }
-        before += _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
-      }
-    }
-    // Beside something placed, a line of text becomes a paragraph, with its indent
-    // and show rules. The `pad` keeps the text to itself. With something placed in
-    // the cell already it is one anyway, and that has to be placed in the whole cell.
-    let has-placed = body.func() == place or body.fields().at("children", default: ()).any(it => it.func() == place)
-    let marked = not html and (cell.y in watched or cell.y + cell.rowspan - 1 in watched)
-    if not html {
-      body = {
-        set block(..block-settings)
-        body
-      }
-    }
-    if (before != none or after != none or marked) and not has-placed {
-      body = pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body)
-    }
-    if before != none or after != none {
-      body = before + body + after
-    }
-    if marked { body = _mark-row(body, table-id, cell, inset) }
+    // The body stays as it is where possible: rules such as `show table.cell` of the
+    // `zero` package read it. What is drawn goes around the cell, see `draw` below. But
+    // something placed in the cell has to see the whole height of the cell.
+    let draws-inside = is-drawn(id) and (is-old or has-placed(item))
+    if has-frame or draws-inside { body = { set block(..block-settings); body } }
+    if draws-inside { body = surround(id, inset, if has-placed(item) { body } else { alone(body) }) }
     let result = table.cell(..fields, inset: inset, body)
     if label == none { result } else { [#result#label] }
+  }
+
+  // Tables inside the cells, and cells that other show rules make from these, also get
+  // here. The depth of outlines, which has no use in a cell, tells them apart.
+  let depth = if outline.depth == none { 1 } else { outline.depth + 1 }
+  let drawn = (:)
+  let all-items = children.map(child => if _is-group(child) { child.children } else { child }).flatten()
+  all-items = all-items.filter(item => item.func() not in (table.hline, table.vline))
+  for (id, cell) in cells.enumerate() {
+    if is-drawn(id) { drawn.insert(_key(cell.x, cell.y), id) }
+  }
+  let draw(it) = {
+    if outline.depth != depth { return it }
+    set outline(depth: depth + 1)
+    let id = drawn.at(_key(it.x, it.y), default: none)
+    if id == none { return it }
+    set block(.._bare)
+    // Not `return`, which would drop the `set` rule.
+    if is-old or (id < all-items.len() and has-placed(all-items.at(id))) { it } else {
+      let body = alone({
+        // With a frame, the body has the settings.
+        set block(..if has-frame { _bare } else { block-settings })
+        it
+      })
+      let result = surround(id, (left: 0pt, right: 0pt, top: 0pt, bottom: 0pt), body)
+      if it.align == auto { result } else { align(it.align, result) }
+    }
   }
 
   // The children again, in order. Markers go and cells get their new inset.
@@ -789,7 +821,9 @@
   }))
   if not html {
     result = {
-      show table.cell: set block(.._bare)
+      set outline(depth: depth)
+      show table.cell: draw
+      show table.cell: set block(.._bare) if has-frame
       result
     }
   }
