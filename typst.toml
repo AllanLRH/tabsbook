@@ -7,5 +7,5 @@ license = "MIT"
 description = "Publication-quality tables with the commands and spacing of LaTeX's booktabs."
 keywords = ["table", "booktabs", "rules", "toprule", "midrule", "cmidrule", "latex"]
 categories = ["components", "layout"]
-compiler = "0.13.1"
+compiler = "0.14.0"
 exclude = ["/tests", "/docs", "/Justfile"]

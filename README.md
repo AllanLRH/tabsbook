@@ -239,7 +239,7 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 
 ## Your own show rules for tables
 
-`#show table: set text(0.8em)` and other `set` rules work anywhere. Put rules that add something to a table before `#show: booktabs`. After it, they apply to both the original and the rebuilt table, and this frame would be drawn twice:
+`#show table: set text(0.8em)` and other `set` rules work anywhere. Put rules that add something to a table before `#show: booktabs`. After it, a table that has to be [rebuilt](#accessible-pdfs) gets this frame twice:
 
 ```typ
 #show table: it => block(stroke: 1pt, inset: 3pt, it)
@@ -248,13 +248,23 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 
 ## Accessible PDFs
 
-Typst tags its PDFs for screen readers. When a show rule returns a table, as `booktabs` does, Typst puts that table's tags inside those of the original one. The inner table is complete, with its header cells, but the outer one is wrong, so exporting with `--pdf-standard ua-1` fails with "table (Table) may not contain table (Table)". This happens with every show rule that rebuilds tables. HTML export isn't affected.
+Typst tags its PDFs for screen readers. Tables that use the commands are tagged like any other table, and can be exported with `--pdf-standard ua-1`.
+
+A few tables can't be drawn without rebuilding them. They look right, but their tags are inside those of a second table, and `ua-1` fails with "table (Table) may not contain table (Table)". These are tables with:
+
+- a cell with its own `stroke`, or a `table.vline` with its own `start` or `end`
+- a `column-gutter` or `stroke: none`, if the table breaks across pages
+- a `row-gutter`, together with vertical rules or a header or footer with a fill
+- a `cmidrule` that starts or ends inside merged cells both above and below it
+- a rule between merged cells of which one breaks across pages
+
+So do identical tables at different text sizes, and documents that give all blocks an inset or a frame with `set block(..)`.
 
 ## Other packages
 
 [booktyps](https://typst.app/universe/package/booktyps) is [compared above](#compared-with-latex-plain-typst-and-booktyps). [booktabs](https://typst.app/universe/package/booktabs) has the rule commands without the spacing.
 
-To align numbers at the decimal point, use [zero](https://typst.app/universe/package/zero) or [pillar](https://typst.app/universe/package/pillar). The rule commands work inside `ztable(..)` and `pillar.table(..)`. On Typst 0.13, zero and pillar skip the numbers next to trimmed or vertical rules.
+To align numbers at the decimal point, use [zero](https://typst.app/universe/package/zero) or [pillar](https://typst.app/universe/package/pillar). The rule commands work inside `ztable(..)` and `pillar.table(..)`. With dozens of zero tables that break across pages, Typst can warn that the document "did not converge".
 
 ## Development
 

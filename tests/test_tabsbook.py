@@ -455,7 +455,7 @@ def test_things_placed_in_a_cell_are_placed_in_the_whole_cell(typeset):
 
 def test_show_rules_can_read_and_replace_cells(typeset):
     """As the package `zero` does to align numbers."""
-    rule = """#assert(sys.version >= version(0, 14, 0), message: "old Typst")
+    rule = """
         #show table.cell: it => if it.body == [1] {
           table.cell(x: it.x, y: it.y, inset: it.inset, align: it.align)[one]
         } else { it }
@@ -466,13 +466,8 @@ def test_show_rules_can_read_and_replace_cells(typeset):
         "#table(columns: (2cm, 3cm), table.vline(x: 1), toprule(), table.header([1], [h]), midrule(),"
         f' [1], {inner}, cmidrule(0, 1, trim: "r"), [1], {own}, bottomrule())'
     )
-    try:
-        [plain] = typeset(SETUP + "#show: booktabs\n" + table)
-        [page] = typeset(SETUP + "#show: booktabs\n" + rule + table)
-    except AssertionError as error:
-        if "old Typst" in str(error):
-            pytest.skip("Typst 0.13 needs the rules in the cells")
-        raise
+    [plain] = typeset(SETUP + "#show: booktabs\n" + table)
+    [page] = typeset(SETUP + "#show: booktabs\n" + rule + table)
     assert [w[0].replace("one", "1") for w in page["words"]] == [
         w[0] for w in plain["words"]
     ]
@@ -564,12 +559,7 @@ def test_rules_above_later_headers(vline, footer, level, last, typeset):
     heights = range(90, 180, 6)
     source = SETUP + "#show: booktabs\n#set page(margin: 5mm)\n"
     source += "".join(f"#page(height: {h + 28}pt)[{table}]\n" for h in heights)
-    try:
-        pages = typeset(source)
-    except AssertionError as error:
-        if "unexpected argument: level" in str(error):
-            pytest.skip("Typst 0.13 has no header levels")
-        raise
+    pages = typeset(source)
     assert len(pages) > 2 * len(heights)
     for number, page in enumerate(pages, 1):
         ys = [y for _, _, y, weight in page["rules"] if weight < 2]  # not the fills
@@ -718,10 +708,6 @@ def test_a_trimmed_rule_after_a_row_that_breaks(typeset):
     "wrap", ["rotate.with(90deg, reflow: true)", "skew.with(ax: 20deg, reflow: true)"]
 )
 def test_rules_in_a_region_without_a_width(wrap, typeset):
-    if "skew" in wrap and "0.13" in subprocess.check_output(
-        [*TYPST, "--version"], text=True
-    ):
-        wrap = "rotate.with(20deg, reflow: true)"
     [page] = typeset(SETUP + f"#show: booktabs\n#{wrap}(table(columns: 3, {RULES}))")
     assert len(page["words"]) >= 1
 
@@ -914,7 +900,7 @@ def test_no_rule_below_the_end_of_a_page_with_gutters(typeset):
         )
         for page in pages:
             heights = sorted({round(rule[2], 1) for rule in page["rules"]})
-            # More than the gutter. Typst 0.13 can leave an empty bit of a row last.
+            # More than the gutter.
             assert min(b - a for a, b in pairwise(heights)) > 5
 
 
@@ -1065,3 +1051,72 @@ def test_measured_numbers_are_up_to_date(typeset):
     assert page["rules"][-1][2] == pytest.approx(
         measured["tabsbook"]["height"], abs=0.06
     )
+
+
+# --- Tagged PDF --------------------------------------------------------------
+
+PLAIN_ROWS = (
+    "toprule(), table.header([H], [I]), midrule(), [a], [b], [c], [d], bottomrule()"
+)
+UA_TABLES = {
+    "rules": f"table(columns: 2, {PLAIN_ROWS})",
+    "trimmed and vertical": "table(columns: 2, table.vline(x: 1), toprule(), table.header([H], [I]),"
+    ' cmidrule(0, 1, trim: "r"), [a], [b], cmidrule(1, 2, trim: "l"), [c], [d], bottomrule())',
+    "merged cells": "table(columns: 2, toprule(), table.header([H], [I]), midrule(),"
+    " table.cell(rowspan: 2)[a], [b], [c], midrule(), table.cell(rowspan: 2)[d], [e], [f], bottomrule())",
+    "column gutter": f"table(columns: 2, column-gutter: 6pt, {PLAIN_ROWS})",
+    "row gutter": f"table(columns: 2, row-gutter: 6pt, {PLAIN_ROWS})",
+    "no strokes": f"table(columns: 2, stroke: none, {PLAIN_ROWS})",
+    "figure": f"figure(caption: [C], table(columns: 2, {PLAIN_ROWS}))",
+    "small": f"text(0.7em, table(columns: 2, {PLAIN_ROWS}))",
+    "nested": "table(columns: 2, toprule(), [x], table(columns: 2, table.vline(x: 1),"
+    f" {PLAIN_ROWS}), midrule(), [y], [z], bottomrule())",
+    "pages": "table(columns: 2, toprule(), table.header([H], [I]), midrule(),"
+    " ..range(90).map(i => [#i]), midrule(), table.footer([F], [G]), bottomrule())",
+}
+
+
+@pytest.mark.parametrize("options", ["", ".with(..typst-spacing)"])
+@pytest.mark.parametrize("table", UA_TABLES.values(), ids=UA_TABLES)
+def test_exports_accessible_pdf(table, options, tmp_path):
+    source = f'#set document(title: "T")\n#show: booktabs{options}\n#{table}'
+    result = run(SETUP + source, tmp_path / "out.pdf", "--pdf-standard", "ua-1")
+    assert result.returncode == 0, result.stderr
+    assert not result.stderr
+
+
+def test_tags_describe_the_table_once(tmp_path):
+    source = f"#show: booktabs\n#{UA_TABLES['trimmed and vertical']}"
+    assert not run(SETUP + source, tmp_path / "out.pdf").stderr
+    with pdfplumber.open(tmp_path / "out.pdf") as document:
+        tree = json.dumps(document.structure_tree, default=str)
+    counts = {
+        tag: tree.count(f'"type": "{tag}"') for tag in ("Table", "TR", "TH", "TD")
+    }
+    assert counts == {"Table": 1, "TR": 3, "TH": 2, "TD": 4}
+
+
+def test_the_inner_of_two_scopes_counts(typeset):
+    table = f"table(columns: 2, {PLAIN_ROWS})"
+    [expected] = typeset(SETUP + f"#show: booktabs.with(heavy: 2pt)\n#{table}")
+    [page] = typeset(
+        SETUP + f"#show: booktabs\n#show: booktabs.with(heavy: 2pt)\n#{table}"
+    )
+    assert page["rules"] == expected["rules"]
+
+
+def test_tables_in_a_table_with_a_stroked_cell_get_no_grid(typeset):
+    inner = "table(columns: 1, [x], midrule(), [y])"
+    [page] = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: 2, toprule(), {inner}, table.cell(stroke: red)[d])"
+    )
+    assert len(page["verticals"]) == 2  # of the cell
+
+
+def test_wrapping_rules_after_booktabs_apply_once(typeset):
+    [page] = typeset(
+        SETUP + "#show: booktabs\n#show table: it => { it; [once] }\n"
+        f"#table(columns: 2, {PLAIN_ROWS})"
+    )
+    assert [word[0] for word in page["words"]].count("once") == 1

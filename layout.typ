@@ -10,7 +10,14 @@
 // Neighbouring pieces of one rule overlap by this much, so no hairline gap shows.
 #let _overlap = 0.1pt
 
+// Where lines start that Typst shouldn't draw.
+#let _nowhere = 1000000
+
 #let _html() = dictionary(std).at("target", default: () => "paged")() == "html"
+
+// `outline.depth` counts up by one for a table and for its cells. It is inherited, readable
+// and of no use in a cell. Odd inside a table that `rebuild` has been at, even elsewhere.
+#let _depth() = if outline.depth == none or outline.depth < _nowhere { _nowhere } else { outline.depth }
 
 #let _is-group(child) = child.func() in (table.header, table.footer)
 
@@ -27,12 +34,7 @@
     }
   }
   let fields = child.fields()
-  (
-    ..marker,
-    stroke: fields.at("stroke", default: auto),
-    start: fields.at("start", default: 0),
-    end: fields.at("end", default: none),
-  )
+  (..marker, stroke: fields.at("stroke", default: auto))
 }
 
 #let _key(x, y) = str(x) + "," + str(y)
@@ -288,9 +290,10 @@
 
 /// Where a table breaks across pages or columns, found from the marks `_mark-row`
 /// places in its cells: inside the rows in `broken`, and just above those in
-/// `split`. `pages` has the page each row is on first. `table-id` is the location of the table.
+/// `split`. `pages` has the page each row is on first. `whole` says whether the first
+/// column has no break at all, if its first and last cell are watched. `table-id` is the location of the table.
 #let _breaks(table-id) = {
-  let nothing = (broken: (), split: (), pages: (:))
+  let nothing = (broken: (), split: (), pages: (:), whole: false)
   // Without an end to the search, every table would look through all later ones.
   let end = query(selector(label("tabsbook:done")).after(table-id)).find(mark => mark.value == table-id)
   if end == none { return nothing } // not laid out yet
@@ -328,12 +331,19 @@
     if str(cell.row) not in pages { pages.insert(str(cell.row), cell.from.page) }
     ending.insert(str(cell.last), cell)
   }
-  (broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(), split: split, pages: pages)
+  let side = cells.filter(cell => cell.x == 0)
+  (
+    broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(),
+    split: split,
+    pages: pages,
+    whole: side.len() > 0 and not is-apart(side.first(), side.last().to),
+  )
 }
 
 #let _mark-row(body, table-id, cell, inset) = {
   let value = (
     table: table-id,
+    x: cell.x,
     row: cell.y,
     last: cell.y + cell.rowspan - 1,
   )
@@ -364,8 +374,107 @@
   )
 }
 
-/// The table `it` without its markers and with their settings applied.
-#let _rebuild(options, it) = {
+/// A length or ratio without anything relative to the text size.
+#let _absolute(value) = {
+  if value in (auto, none) { return 0% + 0pt }
+  let value = value + 0% + 0pt
+  value.ratio + value.length.to-absolute()
+}
+
+/// The strokes of the cells that make up `hlines` and `vlines`, by position and side.
+/// Returns `none` if they can't, or if the table already has strokes that would show.
+/// `apart` has the rows with a page break in them or right below.
+#let _cell-strokes(it, items, cells, slots, ncols, nrows, hlines, vlines, apart) = {
+  let sets(name, item) = item.fields().at(name, default: none) not in (none, auto)
+  let lines = it.children.map(child => if _is-group(child) { child.children } else { child }).flatten()
+  if table.cell.stroke not in ((:), none, auto) or items.any(sets.with("stroke")) { return none }
+  // `with-plans` moves the start of vertical rules, but not one they set themselves.
+  if lines.any(line => line.func() == table.vline and (sets("start", line) or sets("end", line))) { return none }
+  // The strokes of cells stop at column gutters, and come twice at row gutters.
+  if (vlines.len() > 0 or hlines.any(line => line.y not in (0, nrows))) and it.row-gutter.len() > 0 { return none }
+
+  // No closures in the loops: Typst would hash all cells for each of them.
+  let sides = cells.map(_ => (:))
+  for line in hlines {
+    let x = line.start
+    let end = if line.end == none { ncols } else { line.end }
+    while x < end {
+      let over = if line.y > 0 { slots.at(_key(x, line.y - 1)) }
+      let under = if line.y < nrows { slots.at(_key(x, line.y)) }
+      if over == under { x += 1; continue } // a merged cell crosses it
+      let hosts = ()
+      for (id, side) in ((over, "bottom"), (under, "top")) {
+        if id == none { continue }
+        let cell = cells.at(id)
+        if cell.x == x and x + cell.colspan <= end { hosts.push((id, side, cell.rowspan, cell.colspan)) }
+      }
+      if hosts.len() == 0 { return none }
+      // Typst repeats the strokes of a merged cell on every page the cell is on.
+      let single = hosts.filter(host => host.at(2) == 1)
+      if single.len() > 0 { hosts = single } else { hosts = hosts.slice(0, 1) }
+      let host = cells.at(hosts.at(0).at(0))
+      if host.rowspan > 1 and apart.any(y => host.y <= y and y < host.y + host.rowspan) { return none }
+      for (id, side, ..) in hosts { sides.at(id).insert(side, line.stroke) }
+      x += calc.min(..hosts.map(host => host.at(3)))
+    }
+  }
+  for line in vlines {
+    if line.at("position", default: start) != start { return none }
+    let y = line.start
+    while y < line.end {
+      let host = none
+      for (x, side) in ((line.x, "left"), (line.x - 1, "right")) {
+        if host != none or x < 0 or x >= ncols { continue }
+        let id = slots.at(_key(x, y))
+        let cell = cells.at(id)
+        if cell.y == y and y + cell.rowspan <= line.end { host = (id, side, cell.rowspan) }
+      }
+      if host == none { return none }
+      let (id, side, rowspan) = host
+      sides.at(id).insert(side, line.stroke)
+      y += rowspan
+    }
+  }
+  let strokes = (:)
+  for (cell, sides) in cells.zip(sides) {
+    if sides.len() > 0 { strokes.insert(_key(cell.x, cell.y), sides) }
+  }
+  strokes
+}
+
+/// The planned strokes as the `stroke` of a table. Without a position, it returns what
+/// the document sets.
+#let _planned(plan) = (x, y) => if x == none { plan.base } else { plan.strokes.at(_key(x, y), default: (:)) }
+
+/// Give the tables in `body` the strokes that `rebuild` found for them. This has to be
+/// done from outside, before Typst lays out the lines of a table.
+#let with-plans(body) = context {
+  let plans = ()
+  for plan in query(label("tabsbook:plan")).map(plan => plan.value) {
+    let known = plans.position(other => other.children == plan.children)
+    if known == none { plans.push(plan) } else if plans.at(known) != plan {
+      plans.at(known).strokes = none // the same table at another text size
+    }
+  }
+  // One rule for all tables with the same strokes. Many rules slow down everything.
+  let rules = ()
+  for (children, ..plan) in plans.filter(plan => plan.strokes != none) {
+    let selector = table.where(children: children)
+    let same = rules.position(rule => rule.plan == plan)
+    if same == none { rules.push((plan: plan, selector: selector)) } else {
+      rules.at(same).selector = rules.at(same).selector.or(selector)
+    }
+  }
+  rules.fold(body, (body, rule) => {
+    show rule.selector: set table(stroke: _planned(rule.plan))
+    show rule.selector: set table.vline(start: _nowhere)
+    body
+  })
+}
+
+/// The table `it` without its markers and with their settings applied. `size` is the
+/// text size around it, if the rules are for another one.
+#let _rebuild(options, it, size: none) = {
   let children = it.children
   let ncols = calc.max(1, it.columns.len())
   let (cells, markers, vlines, slots, groups, nrows) = _read(children, ncols)
@@ -441,11 +550,35 @@
       int(y) != if group.header { group.end } else { group.start }
     ))
     let is-rule(marker) = marker.kind != "addlinespace"
+    // Between merged cells, only one that spans rows may be able to have the stroke. Then a
+    // page break inside it matters.
+    let beside-merged = if is-inner and markers.any(is-rule) {
+      range(ncols).map(x => {
+        let pair = (int(y) - 1, int(y)).map(y => cells.at(slots.at(_key(x, y))))
+        if pair.any(cell => cell.rowspan > 1) and pair.all(cell => cell.rowspan + cell.colspan > 2) { pair.map(cell => range(cell.y, cell.y + cell.rowspan)) }
+      }).filter(rows => rows != none).flatten()
+    } else { () }
     // Over a gutter, vertical rules reach for the next row, which has to be there.
-    if vrules.len() > 0 and it.row-gutter.len() > 0 { range(int(y) - 2, int(y) + 2) } else if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
+    beside-merged + if vrules.len() > 0 and it.row-gutter.len() > 0 { range(int(y) - 2, int(y) + 2) } else if (
+      vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule))
+    ) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
-  let table-id = here()
-  let (broken, split, pages) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: (), pages: (:)) }
+  // Not `here()`, which changes with the strokes.
+  let table-id = it.location()
+  // `with-plans` has been at the table. If that didn't set its strokes, it has its own.
+  let is-planned = table.vline.start == _nowhere
+  let base = if is-planned { (table.stroke)(none, none) } else { table.stroke }
+  let has-own-stroke = is-planned and it.stroke != table.stroke
+  // Without strokes, or with column gutters, which those of cells don't cross, all rules
+  // are drawn in the cells. Only Typst can repeat them at page breaks.
+  let wants-pieces = not _html() and (
+    (has-own-stroke and it.stroke in (none, (:))) or it.column-gutter.len() > 0
+  ) and (vrules.len() == 0 or it.row-gutter.len() == 0)
+  if wants-pieces { watched = (watched + (0, nrows - 1)).dedup() }
+  let (broken, split, pages, whole) = if watched.len() > 0 { _breaks(table-id) } else {
+    (broken: (), split: (), pages: (:), whole: false)
+  }
+  let in-pieces = wants-pieces and whole
 
   for (y, markers) in by-row {
     let y = int(y)
@@ -515,8 +648,13 @@
     }
 
     for (start, end, left, right, ..rule) in pieces {
-      if inside == none and left == 0pt and right == 0pt and not at-break and not is-repeated and not is-above-sub {
-        hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke))
+      // The strokes of cells come twice at a row gutter.
+      let has-gutter = it.row-gutter.len() > 0 and vrules.len() == 0 and 0 < y and y < nrows and (
+        // Only Typst can repeat one between a header and the gutter.
+        repeats.all(group => y != if group.header { group.end } else { group.start })
+      )
+      if inside == none and left == 0pt and right == 0pt and not at-break and not is-repeated and not is-above-sub and not has-gutter and not in-pieces {
+        hlines.push((y: y, start: start, end: end, stroke: rule.stroke))
         continue
       }
 
@@ -546,7 +684,7 @@
       }
       if str(start) not in way and left == 0pt and right == 0pt {
         // Only Typst can draw it. At a page break its closing rule is there already.
-        if not at-break { hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke)) }
+        if not at-break { hlines.push((y: y, start: start, end: end, stroke: rule.stroke)) }
         continue
       }
       assert(
@@ -615,7 +753,7 @@
     // The cells to draw in. They have to end where the space is, which a merged one
     // may not. One that covers more rows takes care of them all.
     let hosts = (:)
-    for y in rows.filter(y => y not in broken and is-gapped(rule, y)) {
+    for y in rows.filter(y => y not in broken and (in-pieces or is-gapped(rule, y))) {
       let gap = rule.gaps.at(y)
       let host = (rule.x, rule.x - 1)
         .filter(x => 0 <= x and x < ncols)
@@ -700,9 +838,6 @@
   let line-height = if not html { measure[x].height }
   let first-filler = cells.len() - fillers.len()
 
-  // Typst 0.13 always needs the drawing in the body. Around it, it can end up on the
-  // page before that of the row.
-  let is-old = sys.version < version(0, 14, 0)
   let has-placed(item) = {
     let body = if item.func() == table.cell { item.body } else { item }
     body.func() == place or body.fields().at("children", default: ()).any(it => it.func() == place)
@@ -736,25 +871,28 @@
     if is-marked-row(cell) { _mark-row(result, table-id, cell, inset) } else { result }
   }
 
+  let is-empty(id, body) = body in ([], [ ]) and not html and id < first-filler and cells.at(id).rowspan == 1
+  let whole-inset(id, own) = {
+    let cell = cells.at(id)
+    let inset = (:)
+    for side in ("left", "right", "top", "bottom") { inset.insert(side, inset-of(own, cell, side)) }
+    inset.top += extra-top.at(cell.y)
+    inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
+    inset
+  }
+
   let emit(id, item) = {
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
     let body = fields.remove("body")
-    if body in ([], [ ]) and not html and id < first-filler and cell.rowspan == 1 {
-      body = block(.._bare, height: line-height)
-    }
+    if is-empty(id, body) { body = block(.._bare, height: line-height) }
     let label = fields.remove("label", default: none)
-    let inset = (:)
-    for side in ("left", "right", "top", "bottom") {
-      inset.insert(side, inset-of(fields.at("inset", default: auto), cell, side))
-    }
-    inset.top += extra-top.at(cell.y)
-    inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
+    let inset = whole-inset(id, fields.at("inset", default: auto))
 
     // The body stays as it is where possible: rules such as `show table.cell` of the
     // `zero` package read it. What is drawn goes around the cell, see `draw` below. But
     // something placed in the cell has to see the whole height of the cell.
-    let draws-inside = is-drawn(id) and (is-old or has-placed(item))
+    let draws-inside = is-drawn(id) and has-placed(item)
     if has-frame or draws-inside { body = { set block(..block-settings); body } }
     if draws-inside { body = surround(id, inset, if has-placed(item) { body } else { alone(body) }) }
     let result = table.cell(..fields, inset: inset, body)
@@ -762,8 +900,8 @@
   }
 
   // Tables inside the cells, and cells that other show rules make from these, also get
-  // here. The depth of outlines, which has no use in a cell, tells them apart.
-  let depth = if outline.depth == none { 1 } else { outline.depth + 1 }
+  // to the rules for cells below. The depth tells them apart.
+  let depth = _depth() + 1
   let drawn = (:)
   let all-items = children.map(child => if _is-group(child) { child.children } else { child }).flatten()
   all-items = all-items.filter(item => item.func() not in (table.hline, table.vline))
@@ -774,11 +912,10 @@
     if outline.depth != depth { return it }
     set outline(depth: depth + 1)
     let id = drawn.at(_key(it.x, it.y), default: none)
-    if id == none { return it }
     let alignment = align.alignment
-    set block(.._bare)
-    // Not `return`, which would drop the `set` rule.
-    if is-old or (id < all-items.len() and has-placed(all-items.at(id))) { it } else {
+    // Not `return`, which would drop the `set` rules.
+    set block(.._bare) if id != none
+    if id == none or (id < all-items.len() and has-placed(all-items.at(id))) { it } else {
       let body = alone({
         // The cell aligns its own content, but not what other rules put around it.
         set align(alignment)
@@ -789,6 +926,72 @@
       let result = surround(id, (left: 0pt, right: 0pt, top: 0pt, bottom: 0pt), body)
       if it.align == auto { result } else { align(it.align, result) }
     }
+  }
+
+  // The same for a cell of the original table, which has its own inset already.
+  let fit(it) = {
+    if outline.depth != depth { return it }
+    set outline(depth: depth + 1)
+    let id = slots.at(_key(it.x, it.y))
+    let own = if id < all-items.len() and all-items.at(id).func() == table.cell {
+      all-items.at(id).fields().at("inset", default: auto)
+    } else { auto }
+    let inset = whole-inset(id, own)
+    if is-empty(id, it.body) { inset.top += line-height }
+    let zero = (left: 0pt, right: 0pt, top: 0pt, bottom: 0pt)
+    let alignment = align.alignment
+    let result = if is-drawn(id) and id < all-items.len() and has-placed(all-items.at(id)) {
+      // It has to see the whole height of the cell, so nothing may come between.
+      set block(.._bare)
+      pad(..inset, surround(id, inset, { set block(..block-settings); it.body }))
+    } else {
+      let missing = (:)
+      for (side, value) in inset { missing.insert(side, value - _absolute(_side(it.inset, side))) }
+      set block(.._bare)
+      let body = pad(..missing, {
+        set align(alignment)
+        set block(..block-settings)
+        it
+      })
+      if is-drawn(id) { surround(id, zero, body) } else { body }
+    }
+    if it.align == auto { result } else { align(it.align, result) }
+  }
+  let finish(result, strokes, base) = {
+    // Tables in the cells get what the document sets.
+    set table(stroke: base)
+    set table.vline(start: 0)
+    if not html and watched.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
+    if strokes != none { result += [#metadata((children: children, strokes: strokes, base: base))#label("tabsbook:plan")] }
+    if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else {
+      set block(.._bare)
+      pad(left: 0pt, right: 0pt, ..outer, {
+        set block(..block-settings)
+        result
+      })
+    }
+  }
+
+  // Typst tags the original table in a PDF, whatever this returns. So the original is what
+  // gets laid out, once `with-plans` has given it the strokes. What it can't have that way
+  // needs a new table.
+  let strokes = if html or has-frame { none } else {
+    _cell-strokes(it, all-items, cells, slots, ncols, nrows, hlines, native, broken + split.map(y => y - 1))
+  }
+  // Strokes from before the last change will do, or the changes take too many rounds.
+  let has-strokes = if wants-pieces { in-pieces and hlines.len() == 0 and native.len() == 0 } else { not has-own-stroke }
+  // In the first round no table has them yet. The original is in the right place already,
+  // which saves the queries of the document a round.
+  let is-first = not is-planned and not wants-pieces and query(label("tabsbook:plan")).len() == 0
+  if strokes != none and (is-first or (is-planned and has-strokes)) {
+    let result = {
+      set outline(depth: depth)
+      // The document's rules for tables still change the text size of this one.
+      set text(size: size) if size != none
+      show table.cell: fit
+      it
+    }
+    return finish(result, strokes, base)
   }
 
   // The children again, in order. Markers go and cells get their new inset.
@@ -818,7 +1021,7 @@
 
   let fields = it.fields()
   for name in ("children", "label", "stroke") { let _ = fields.remove(name, default: none) }
-  let result = table(..fields, stroke: none, ..rebuilt, ..hlines, ..native.map(line => {
+  let result = table(..fields, stroke: none, ..rebuilt, ..hlines.map(line => table.hline(..line)), ..native.map(line => {
     let _ = line.remove("run", default: none)
     table.vline(..line)
   }))
@@ -830,14 +1033,7 @@
       result
     }
   }
-  if not html and watched.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
-  if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else {
-    set block(.._bare)
-    pad(left: 0pt, right: 0pt, ..outer, {
-      set block(..block-settings)
-      result
-    })
-  }
+  finish(result, strokes, base)
 }
 
 /// Rebuild a table that contains markers, and return any other table unchanged.
@@ -845,7 +1041,8 @@
 #let rebuild(options, it) = {
   let is-marker(child) = _marker-of(child) != none
   let is-marked(child) = if _is-group(child) { child.children.any(is-marker) } else { is-marker(child) }
-  if not it.children.any(is-marked) { return it }
+  // The original still has its markers when an outer `show: booktabs` gets to it.
+  if calc.odd(_depth()) or not it.children.any(is-marked) { return it }
   if _html() { return _rebuild(options, it) }
 
   // The document's own rules for tables also see the new one. One that sets the text
@@ -867,7 +1064,7 @@
   let (size, outer) = if measure(it) == measure(copy) { (new, old) } else { (old, old * (old / new)) }
   set text(size: size)
   context {
-    let result = _rebuild(options, it)
+    let result = _rebuild(options, it, size: old)
     set text(size: outer)
     result
   }

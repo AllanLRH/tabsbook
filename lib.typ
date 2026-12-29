@@ -5,12 +5,12 @@
 // rebuilds the table with the space added to the insets of those cells. No rows
 // or columns are added, so the table keeps its structure (also in HTML).
 
-#import "layout.typ": rebuild
+#import "layout.typ": rebuild, with-plans, _nowhere
 
 // A marker is a labelled `table.hline`, since anything else would take up a cell.
 // The label carries what a hline has no field for, with lengths as (pt, em).
-#let _marker(kind, stroke: auto, ..line, lengths: (:)) = {
-  let data = (kind: kind)
+#let _marker(kind, stroke: auto, start: 0, end: none, lengths: (:)) = {
+  let data = (kind: kind, start: start, end: end)
   for (name, value) in lengths {
     data.insert(name, if type(value) == length { (value.abs.pt(), value.em) } else {
       assert(value in (auto, none), message: "tabsbook: " + kind + " " + name + " must be a length, got " + repr(value))
@@ -18,7 +18,8 @@
     })
   }
   let stroke = if stroke == auto { (:) } else { (stroke: stroke) }
-  [#table.hline(..line, ..stroke)#label("tabsbook:" + json.encode(data, pretty: false))]
+  // Typst would draw the line too, so it starts to the right of all columns.
+  [#table.hline(start: _nowhere, ..stroke)#label("tabsbook:" + json.encode(data, pretty: false))]
 }
 
 /// Rule above the table, LaTeX's `\toprule`.
@@ -130,8 +131,7 @@
   inset: (:),
   body,
 ) = {
-  // Typst 0.13 can't measure in a show rule without the `context`.
-  show table: it => context rebuild((
+  show table: it => rebuild((
     toprule: (stroke: heavy, above: above-top, below: below-rule),
     midrule: (stroke: light, above: above-rule, below: below-rule),
     bottomrule: (stroke: heavy, above: above-rule, below: below-bottom),
@@ -141,5 +141,6 @@
     line-space: line-space,
     inset: inset,
   ), it)
+  show: with-plans
   body
 }
