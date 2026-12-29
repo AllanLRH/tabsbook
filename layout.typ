@@ -301,24 +301,33 @@
     let sideways = (down.x - from.x).pt() * (point.y - from.y).pt() - (down.y - from.y).pt() * (point.x - from.x).pt()
     from.page != point.page or calc.abs(sideways) > 100
   }
-  let by-place = (:)
-  for cell in cells { by-place.insert(_key(cell.x, cell.row), cell) }
+  let ending = (:)
+  for cell in cells { ending.insert(str(cell.last), cell) }
   (
     broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(),
     split: cells.filter(cell => {
-      let above = by-place.at(_key(cell.x, cell.row - 1), default: none)
+      let above = ending.at(str(cell.row - 1), default: none)
       if above == none { return false }
-      // The next column starts further up. Not sideways, as merged cells and those
-      // with an inset of their own are.
       let (from, down, to) = (above.from, above.down, above.to)
-      let downwards = (down.x - from.x).pt() * (cell.from.x - to.x).pt() + (down.y - from.y).pt() * (cell.from.y - to.y).pt()
-      to.page != cell.from.page or downwards < -500
+      if to.page != cell.from.page { return true }
+      // In the next column, a row starts further up than it should. The marks are
+      // inside the cells' insets, and `down` is 100pt below `from`.
+      let distance = (down.x - from.x).pt() * (cell.from.x - to.x).pt() + (down.y - from.y).pt() * (cell.from.y - to.y).pt()
+      let scale = calc.pow((down.x - from.x).pt(), 2) + calc.pow((down.y - from.y).pt(), 2)
+      distance * 100 < (above.bottom + cell.top - 1pt).pt() * scale
     }).map(cell => cell.row).dedup(),
   )
 }
 
-#let _mark-row(body, table-id, cell) = {
-  let mark(name) = [#metadata((table: table-id, row: cell.y, x: cell.x))#label("tabsbook:" + name)]
+#let _mark-row(body, table-id, cell, inset) = {
+  let value = (
+    table: table-id,
+    row: cell.y,
+    last: cell.y + cell.rowspan - 1,
+    top: (inset.top + 0%).length,
+    bottom: (inset.bottom + 0%).length,
+  )
+  let mark(name) = [#metadata(value)#label("tabsbook:" + name)]
   place(std.left + top, mark("from"))
   place(std.left + top, dy: 100pt, mark("down"))
   body
@@ -688,11 +697,11 @@
     }
     // Beside something placed, a line of text becomes a paragraph, with its indent
     // and show rules. The `pad` keeps the text to itself.
-    let marked = not html and cell.y in watched
+    let marked = not html and (cell.y in watched or cell.y + cell.rowspan - 1 in watched)
     if before != none or after != none or marked {
       body = before + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) + after
     }
-    if marked { body = _mark-row(body, table-id, cell) }
+    if marked { body = _mark-row(body, table-id, cell, inset) }
     let result = table.cell(..fields, inset: inset, body)
     if label == none { result } else { [#result#label] }
   }

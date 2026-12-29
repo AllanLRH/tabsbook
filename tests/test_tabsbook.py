@@ -715,6 +715,21 @@ def test_rules_between_merged_cells_at_a_page_break(space, typeset):
     assert sum(word[0] == "m" for page in pages for word in page["words"]) == 14
 
 
+def test_no_double_rules_at_page_breaks_beside_merged_cells(typeset):
+    group = "table.cell(rowspan: 2)[a], [b], [c], table.cell(colspan: 2)[d]"
+    body = ", cmidrule(1, 2), ".join([group] * 20).replace(
+        "table.cell(colspan: 2)", "cmidrule(1, 2), table.cell(colspan: 2)"
+    )
+    for space in range(0, 50, 10):
+        pages = typeset(
+            SETUP
+            + f"#show: booktabs\n#v({space}pt)\n#table(columns: 2, toprule(), table.header([A], [B]), midrule(), {body}, bottomrule())"
+        )
+        for page in pages:
+            heights = sorted({round(rule[2], 1) for rule in page["rules"]})
+            assert min(b - a for a, b in pairwise(heights)) > 10
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP
