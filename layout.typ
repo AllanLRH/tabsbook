@@ -142,7 +142,9 @@
     dash: pick(s => s.dash),
   )
   picked.thickness = if picked.thickness == none { 1pt } else { picked.thickness.to-absolute() }
-  for (name, value) in picked { if value == none { let _ = picked.remove(name) } }
+  // Nothing may stay open, or `set line(..)` in the document would fill it in.
+  if picked.paint == none { picked.paint = black }
+  if picked.cap == none { picked.cap = "butt" }
   stroke(picked)
 }
 
@@ -169,6 +171,21 @@
   )
   (gutter + 0% + 0pt).length.to-absolute()
 }
+
+/// The height of the gutter after a row, for vertical rules to bridge. One that
+/// isn't a length is left open.
+#let _row-gutter-after(gutters, row) = {
+  let gutter = if gutters.len() == 0 { 0pt } else { gutters.at(calc.min(row, gutters.len() - 1)) }
+  if type(gutter) in (length, relative) { (gutter + 0%).length.to-absolute() } else { 0pt }
+}
+
+/// Whether tables run from right to left, as Typst decides it.
+#let _is-rtl() = if text.dir == auto {
+  text.lang in ("ar", "dv", "fa", "he", "ks", "pa", "ps", "sd", "ug", "ur", "yi")
+} else { text.dir == rtl }
+
+/// A line that ignores `set line(..)` in the document.
+#let _line(length, angle, stroke) = line(start: (0pt, 0pt), end: none, length: length, angle: angle, stroke: stroke)
 
 /// Space above a set of markers sharing a boundary, their rules, their
 /// thickness, and the space below. `addlinespace` replaces the rule's space on
@@ -238,18 +255,44 @@
 /// `below` under its bottom. A cell can't ask for its own height, so it is found
 /// from the positions of two marks. A third mark 100pt down gives the scale, for
 /// tables inside `scale` or `rotate`.
-// ponytail: draws nothing in a row that itself breaks across pages.
 #let _upright(dx, above, below, stroke) = {
   place(std.left + top, dx: dx, dy: -above, context {
     let find(name) = query(selector(label(name)).after(here())).first().location().position()
     let (start, mark, end) = (here().position(), find("tabsbook:mark"), find("tabsbook:end"))
     if start.page == end.page and start.page == mark.page {
       let distance(to) = calc.sqrt(calc.pow((to.x - start.x).pt(), 2) + calc.pow((to.y - start.y).pt(), 2))
-      line(angle: 90deg, length: 100pt * distance(end) / distance(mark), stroke: stroke)
+      _line(100pt * distance(end) / distance(mark), 90deg, stroke)
     }
   })
   place(std.left + top, dx: dx, dy: 100pt - above, [#metadata(none)#label("tabsbook:mark")])
   place(std.left + bottom, dx: dx, dy: below, [#metadata(none)#label("tabsbook:end")])
+}
+
+/// The rows that break across pages or columns, found from the marks `_mark-row`
+/// places in their cells. `table-id` is the location of the table.
+#let _broken-rows(table-id) = {
+  // Without an end to the search, every table would look through all later ones.
+  let end = query(selector(label("tabsbook:done")).after(table-id)).find(mark => mark.value == table-id)
+  if end == none { return () } // not laid out yet
+  let find(name) = query(
+    selector(label("tabsbook:" + name)).after(table-id).before(end.location()),
+  ).filter(mark => mark.value.table == table-id)
+  let (from, down, to) = ("from", "down", "to").map(find)
+  if from.len() != down.len() or from.len() != to.len() { return () }
+  from.zip(down, to).filter(marks => {
+    let (from, down, to) = marks.map(mark => mark.location().position())
+    // In one piece, the end is straight down from the start, also if rotated.
+    let sideways = (down.x - from.x).pt() * (to.y - from.y).pt() - (down.y - from.y).pt() * (to.x - from.x).pt()
+    from.page != to.page or calc.abs(sideways) > 100
+  }).map(((from, ..)) => from.value.row).dedup()
+}
+
+#let _mark-row(body, table-id, row) = {
+  let mark(name) = [#metadata((table: table-id, row: row))#label("tabsbook:" + name)]
+  place(std.left + top, mark("from"))
+  place(std.left + top, dy: 100pt, mark("down"))
+  body
+  place(std.left + bottom, mark("to"))
 }
 
 /// Rebuild a table that contains markers, and return any other table unchanged.
@@ -420,11 +463,35 @@
   // beside it. Typst draws it in the other rows.
   let or-zero(gap) = if gap == none { 0pt } else { gap }
   let uprights = cells.map(_ => ())
+  let is-gapped(rule, y) = rule.gaps.at(y) != (top: none, bottom: none)
+  let table-id = here()
+  let gapped = range(nrows).filter(y => vrules.any(rule => shown(rule, y) and is-gapped(rule, y)))
+  // In a row that breaks, a cell only reaches its first page. Typst draws the line
+  // there too, without the space.
+  let broken = if gapped.len() > 0 { _broken-rows(table-id) } else { () }
   for rule in vrules {
+    // How far to reach over the gutter to the next row, if nothing is in the way.
+    let bridge(y) = if y < 0 or y + 1 >= nrows or not shown(rule, y) or not shown(rule, y + 1) { 0pt } else if (
+      rule.gaps.at(y).bottom != none or rule.gaps.at(y + 1).top != none
+    ) { 0pt } else { _row-gutter-after(it.row-gutter, y) }
+    let is-native(y) = y in broken or not is-gapped(rule, y)
+    // Typst's lines stick out by half their weight. A piece that meets one stops
+    // before that, as an overlap would show in a transparent colour.
+    let reach(y, next) = {
+      let meets = 0 <= next and next < nrows and shown(rule, next) and is-native(next)
+      let open = if next > y { rule.gaps.at(y).bottom } else { rule.gaps.at(y).top } == none
+      bridge(calc.min(y, next)) - if meets and open { rule.stroke.thickness / 2 } else { 0pt }
+    }
     for y in range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y)) {
       let gap = rule.gaps.at(y)
-      if gap.top == none and gap.bottom == none {
-        native.push((x: rule.x, start: y, end: y + 1, stroke: rule.stroke))
+      if is-native(y) {
+        // One line for all rows in a run, so that it also crosses their gutters.
+        let last = if native.len() > 0 { native.last() }
+        if last != none and last.at("run", default: none) == rule.x and last.end == y and bridge(y - 1) == (
+          _row-gutter-after(it.row-gutter, y - 1)
+        ) { native.last().end = y + 1 } else {
+          native.push((run: rule.x, x: rule.x, start: y, end: y + 1, stroke: rule.stroke))
+        }
         continue
       }
       let beside(x) = if 0 <= x and x < ncols { slots.at(_key(x, y)) }
@@ -435,10 +502,11 @@
       })
       if host == none { continue }
       let cell = cells.at(host)
+      let last = cell.y + cell.rowspan - 1
       uprights.at(host).push((
-        on-left: cell.x == rule.x,
-        top: or-zero(rule.gaps.at(cell.y).top),
-        bottom: or-zero(rule.gaps.at(cell.y + cell.rowspan - 1).bottom),
+        at-start: cell.x == rule.x,
+        top: or-zero(rule.gaps.at(cell.y).top) - reach(cell.y, cell.y - 1),
+        bottom: or-zero(rule.gaps.at(last).bottom) - reach(last, last + 1),
         gutter: if cell.x == rule.x or rule.x >= ncols { 0pt } else { _gutter-after(it.column-gutter, rule.x - 1) },
         stroke: rule.stroke,
       ))
@@ -446,6 +514,7 @@
   }
 
   let html = _html()
+  let is-rtl = _is-rtl()
 
   // Make rows with tall inline maths higher, as LaTeX does. The whole row gets the
   // space, so that its text stays on one baseline.
@@ -481,24 +550,35 @@
     inset.top += extra-top.at(cell.y)
     inset.bottom += extra-bottom.at(cell.y + cell.rowspan - 1)
 
+    // The cell's width and side insets, seen from its content. A percentage inset
+    // is relative to the whole cell.
+    let (left, right) = (inset.left + 0%, inset.right + 0%)
+    let width = (100% + left.length + right.length) / (1 - (left.ratio + right.ratio) / 100%)
+    let left = width * (left.ratio / 100%) + left.length
     let drawn = if not html {
       for segment in segments.at(id) {
+        if is-rtl { (segment.left, segment.right) = (segment.right, segment.left) }
         let down = if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset }
-        // ponytail: a percentage inset is relative to the cell but resolves
-        // against its content here, so trimmed rules are slightly off with one.
         place(
           std.left + if segment.side == "top" { top } else { bottom },
-          dx: segment.left - inset.left,
+          dx: segment.left - left,
           dy: down,
-          line(length: 100% + inset.left + inset.right - segment.left - segment.right, stroke: segment.stroke),
+          _line(width - segment.left - segment.right, 0deg, segment.stroke),
         )
       }
       for piece in uprights.at(id) {
-        let dx = if piece.on-left { -inset.left } else { 100% + inset.right + piece.gutter }
+        let dx = if is-rtl { if piece.at-start { width - left } else { -left - piece.gutter } } else if piece.at-start {
+          -left
+        } else { width - left + piece.gutter }
         _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
       }
     }
-    let result = table.cell(..fields, inset: inset, if drawn == none { body } else { drawn + body })
+    // Beside something placed, a line of text becomes a paragraph, with its indent
+    // and show rules. The `pad` keeps the text to itself.
+    let marked = not html and cell.y in gapped
+    if drawn != none or marked { body = drawn + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) }
+    if marked { body = _mark-row(body, table-id, cell.y) }
+    let result = table.cell(..fields, inset: inset, body)
     if label == none { result } else { [#result#label] }
   }
 
@@ -529,6 +609,10 @@
 
   let fields = it.fields()
   for name in ("children", "label", "stroke") { let _ = fields.remove(name, default: none) }
-  let result = table(..fields, stroke: none, ..rebuilt, ..hlines, ..native.map(line => table.vline(..line)))
+  let result = table(..fields, stroke: none, ..rebuilt, ..hlines, ..native.map(line => {
+    let _ = line.remove("run", default: none)
+    table.vline(..line)
+  }))
+  if not html and gapped.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
   if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else { pad(..outer, result) }
 }

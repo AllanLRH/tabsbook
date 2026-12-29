@@ -5,8 +5,10 @@ import os
 import re
 import shlex
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
+import pdfplumber
 import pytest
 from measure import CASES, REFERENCE, measure
 
@@ -380,6 +382,153 @@ def test_errors(table, message, tmp_path):
     )
     assert result.returncode != 0
     assert message in result.stderr
+
+
+# --- Attempts to break the layout ---------------------------------------------
+
+RULES = 'table.vline(x: 1), toprule(), [a], [b], [c], cmidrule(0, 2, trim: "r"), cmidrule(2, 3),'
+RULES += " [d], [e], [f], [g], [h], [i], midrule(), [j], [k], [l], bottomrule()"
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "#set par(first-line-indent: (amount: 2em, all: true))",
+        "#set line(length: 3pt, stroke: (paint: red, thickness: 5pt, dash: (1pt, 2pt)), angle: 20deg)",
+        "#set block(above: 3em, below: 3em)",
+        "#set par(leading: 3em, spacing: 3em, justify: true)",
+        "#show table.cell: it => { set text(blue); it }",
+        "#show par: it => { v(1em); it }",
+    ],
+)
+def test_document_settings_do_not_leak_into_tables(setting, typeset):
+    def table(setting):
+        source = f"#place(top + left, table(columns: 3, {RULES}))"
+        return typeset(SETUP + "#show: booktabs\n" + setting + "\n" + source)
+
+    [page], [plain] = table(setting), table("")
+    for kind in ("rules", "verticals"):
+        assert len(page[kind]) == len(plain[kind])
+        for ours, theirs in zip(page[kind], plain[kind]):
+            assert ours == pytest.approx(theirs, abs=0.01)
+    for ours, theirs in zip(page["words"], plain["words"]):
+        assert ours[1:] == pytest.approx(theirs[1:], abs=0.01)
+
+
+def test_partial_strokes_ignore_line_settings(tmp_path):
+    source = SETUP + "#show: booktabs\n#set line(stroke: red)\n"
+    result = run(source + f"#table(columns: 3, {RULES})", tmp_path / "out.svg")
+    assert result.returncode == 0, result.stderr
+    assert "#ff4136" not in (tmp_path / "out.svg").read_text()
+
+
+def test_vertical_rules_cross_row_gutters(typeset):
+    def verticals(options):
+        [page] = typeset(
+            SETUP + f"#show: booktabs\n#table(columns: 3, {options} {RULES})"
+        )
+        return page["verticals"], page["rules"]
+
+    lines, rules = verticals("row-gutter: 8pt,")
+    assert len(lines) == len(verticals("")[0]) == 2
+    # From the first to the third row, and in the last one.
+    assert lines[0][2] - lines[0][1] > 3 * 12 + 2 * 8
+    assert lines[0][2] < rules[-2][2] < lines[1][1]
+
+
+def test_a_breaking_row_does_not_affect_other_tables(typeset):
+    def table(b, c):
+        return (
+            "table(columns: 2, table.vline(x: 1), toprule(), table.header([A], [B]), midrule(),"
+            f" [{b}], {c}, midrule(), [x], [y], bottomrule())"
+        )
+
+    long = "[#range(30).map(i => [#i]).join(linebreak())]"
+    first, *_ = typeset(
+        SETUP
+        + f"#show: booktabs\n#{table('k', '[l]')}\n#pagebreak()\n#{table('k', long)}"
+    )
+    assert len(first["verticals"]) == 3
+    # Also with a table inside, before the row that breaks.
+    pages = typeset(SETUP + f"#show: booktabs\n#{table('#' + table('k', '[l]'), long)}")
+    assert len(pages) > 1
+    for page in pages:
+        assert_rule_beside_numbers(page)
+
+
+@pytest.mark.parametrize("options", ["", "row-gutter: 8pt,"])
+def test_pieces_of_a_vertical_rule_do_not_overlap(options, tmp_path):
+    source = f"#table(columns: 2, {options} table.vline(x: 1, stroke: 4pt), toprule(),"
+    source += "..range(8).map(i => [#i]), bottomrule())"
+    result = run(SETUP + "#show: booktabs\n" + source, tmp_path / "out.pdf")
+    assert result.returncode == 0, result.stderr
+    with pdfplumber.open(tmp_path / "out.pdf") as document:
+        lines = [x for x in document.pages[0].lines if x["height"] > x["width"]]
+    ends = sorted((line["top"], line["bottom"]) for line in lines)
+    assert len(ends) == 3
+    for (_, bottom), (top, _) in pairwise(ends):
+        assert top == pytest.approx(bottom, abs=0.01)
+
+
+@pytest.mark.parametrize("setting", ["dir: rtl", 'lang: "ar"'])
+@pytest.mark.parametrize("gutter", ["0pt", "7pt"])
+def test_right_to_left_tables_are_mirrored(setting, gutter, typeset):
+    def lines(setting):
+        [page] = typeset(
+            SETUP + f"#show: booktabs\n#set text({setting})\n#place(top + left,"
+            f" table(columns: (1cm, 2cm, 3cm), column-gutter: {gutter}, {RULES}))"
+        )
+        return page["rules"], page["verticals"]
+
+    (rules, verticals), (plain_rules, plain_verticals) = lines(setting), lines("")
+    left, right = plain_rules[0][:2]
+    mirrored = [
+        [left + right - x1, left + right - x0, *r] for x0, x1, *r in plain_rules
+    ]
+    for ours, theirs in zip(
+        sorted(rules, key=lambda r: (r[2], r[0])),
+        sorted(mirrored, key=lambda r: (r[2], r[0])),
+        strict=True,
+    ):
+        assert ours == pytest.approx(theirs, abs=TOLERANCE)
+    for ours, (x, *rest) in zip(verticals, plain_verticals, strict=True):
+        assert ours == pytest.approx([left + right - x, *rest], abs=TOLERANCE)
+
+
+def test_percentage_insets(typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#block(width: 100pt, table(columns: (1fr, 1fr), inset: (left: 10%, right: 20%, y: 4pt),"
+        " table.vline(x: 1), toprule(), [a], [b], cmidrule(0, 1, trim: 5pt), [c], [d], [e], [f],"
+        " midrule(), [g], [h], bottomrule()))"
+    )
+    trimmed = page["rules"][1]
+    assert trimmed[:2] == pytest.approx([5, 45], abs=TOLERANCE)
+    assert [line[0] for line in page["verticals"]] == pytest.approx([50, 50], abs=0.02)
+
+
+def assert_rule_beside_numbers(page):
+    for text, x, y in page["words"]:
+        if text.isdigit():
+            assert any(
+                x - 10 < line < x and y0 < y - 3 < y1
+                for line, y0, y1, _ in page["verticals"]
+            ), text
+
+
+@pytest.mark.parametrize("place", ["", "#show: columns.with(3)"])
+def test_vertical_rules_continue_when_a_row_breaks(place, typeset):
+    lines = r"[#range(40).map(i => [#i]).join(linebreak())]"
+    pages = typeset(
+        SETUP
+        + f"#show: booktabs\n{place}\n#table(columns: 2, table.vline(x: 1), toprule(),"
+        f" table.header([A], [B]), midrule(), [k], {lines}, midrule(), [x], [y], bottomrule())"
+    )
+    assert place or len(pages) > 1
+    for page in pages:
+        assert_rule_beside_numbers(page)
+        columns = {round(x) for x, *_ in page["verticals"]}
+        assert len(columns) == (3 if place else 1)
 
 
 # --- Documentation -----------------------------------------------------------
