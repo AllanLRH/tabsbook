@@ -542,6 +542,63 @@ def test_a_trimmed_rule_after_a_row_that_breaks(typeset):
     assert top[1] - 0.4 - trimmed[1] == pytest.approx(3, abs=0.01)
 
 
+@pytest.mark.parametrize(
+    "wrap", ["rotate.with(90deg, reflow: true)", "skew.with(ax: 20deg, reflow: true)"]
+)
+def test_rules_in_a_region_without_a_width(wrap, typeset):
+    if "skew" in wrap and "0.13" in subprocess.check_output(
+        [*TYPST, "--version"], text=True
+    ):
+        wrap = "rotate.with(20deg, reflow: true)"
+    [page] = typeset(SETUP + f"#show: booktabs\n#{wrap}(table(columns: 3, {RULES}))")
+    assert len(page["words"]) >= 1
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        "table.cell(x: 0, y: 0)[a], table.cell(x: 1, y: 0)[b], table.cell(x: 0, y: 1)[c], table.cell(x: 1, y: 1)[d]",
+        "[a], [b], table.cell(y: 1)[c], table.cell(y: 1)[d]",
+        "table.cell(rowspan: 2)[a], table.cell(rowspan: 2)[b]",
+    ],
+)
+def test_the_last_rule_goes_below_all_cells(cells, typeset):
+    [page] = typeset(
+        SETUP + f"#show: booktabs\n#table(columns: 2, toprule(), {cells}, bottomrule())"
+    )
+    *_, bottom = page["rules"]
+    assert bottom[2] > max(y for _, _, y in page["words"])
+
+
+@pytest.mark.parametrize(
+    "fill",
+    [
+        "fill: (_, y) => if y in (0, 3) { silver },",
+        "fill: (silver, silver),",
+        "SET",
+    ],
+)
+def test_fills_end_at_the_rules(fill, tmp_path):
+    setting = "#show table.cell.where(y: 1): set text(red)\n"
+    if fill == "SET":
+        setting, fill = "#set table.cell(fill: silver)\n", ""
+    source = (
+        f"#show: booktabs\n{setting}#table(columns: 2, {fill} toprule(), table.header([A], [B]),"
+        " midrule(), [a], [b], [c], [d], midrule(), table.footer([S], [T]), bottomrule())"
+    )
+    result = run(SETUP + source, tmp_path / "out.pdf")
+    assert result.returncode == 0, result.stderr
+    with pdfplumber.open(tmp_path / "out.pdf") as document:
+        page = document.pages[0]
+        fills = [shape for shape in page.rects if shape["height"] > 5]
+        lines = [line["top"] for line in page.lines if line["width"] > 5]
+    top, after_header, before_footer, bottom = sorted({round(y, 1) for y in lines})
+    edges = {round(shape[side], 1) for shape in fills for side in ("top", "bottom")}
+    for rule in (top, after_header, before_footer, bottom):
+        assert any(abs(rule - edge) < 0.15 for edge in edges), (rule, edges)
+    assert not any(0.15 < abs(rule - edge) < 5 for rule in lines for edge in edges)
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP

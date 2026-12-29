@@ -114,7 +114,7 @@
       for row in range(y, y + rowspan) {
         for column in range(x, x + colspan) { slots.insert(_key(column, row), cells.len()) }
       }
-      cells.push((x: x, y: y, colspan: colspan, rowspan: rowspan))
+      cells.push((x: x, y: y, colspan: colspan, rowspan: rowspan, fill: fields.at("fill", default: auto)))
       start = if start == none { y } else { calc.min(start, y) }
       end = if end == none { y + rowspan } else { calc.max(end, y + rowspan) }
     }
@@ -128,7 +128,14 @@
   }
 
   let ends = cells.map(cell => cell.y + cell.rowspan) + groups.map(group => group.end)
-  (cells: cells, markers: markers, vlines: vlines, slots: slots, groups: groups, nrows: calc.max(0, ..ends))
+  let nrows = calc.max(0, ..ends)
+  // What comes last goes below everything, also cells with a `y` of their own.
+  let trailing = children.rev().position(child => child.func() not in (table.hline, table.vline))
+  if trailing != none {
+    let count = children.slice(children.len() - trailing).filter(child => _marker-of(child) != none).len()
+    for n in range(markers.len() - count, markers.len()) { markers.at(n).y = nrows }
+  }
+  (cells: cells, markers: markers, vlines: vlines, slots: slots, groups: groups, nrows: nrows)
 }
 
 /// The first of several strokes, with what it leaves open filled in from the rest.
@@ -312,6 +319,7 @@
     dy: down,
     // A trim can be longer than the cell, which only shows once it is laid out.
     layout(size => {
+      if size.width.pt() == calc.inf { return } // only measured, as in `rotate(reflow: true)`
       let length = width.ratio * size.width + width.length - segment.left - segment.right
       if length > 0pt { _line(length, 0deg, segment.stroke) }
     }),
@@ -336,7 +344,7 @@
     for x in range(ncols) {
       if _key(x, y) not in slots {
         slots.insert(_key(x, y), cells.len())
-        cells.push((x: x, y: y, colspan: 1, rowspan: 1))
+        cells.push((x: x, y: y, colspan: 1, rowspan: 1, fill: auto))
         fillers.push((x: x, y: y))
       }
     }
@@ -378,6 +386,12 @@
     let y = str(marker.y)
     by-row.insert(y, by-row.at(y, default: ()) + (marker,))
   }
+  let table-fill = _per-cell(it.fill)
+  let is-filled(y) = range(ncols).any(x => {
+    let cell = cells.at(slots.at(_key(x, y)))
+    (cell.fill, table.cell.fill, table-fill(cell.x, cell.y)).find(fill => fill != auto) not in (auto, none)
+  })
+
   // Rows that break across pages need care next to vertical and trimmed rules.
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
@@ -393,10 +407,11 @@
 
     // A rule after a header or before a footer lies inside it, together with all
     // of its space, so that both are repeated on every page. Any other rule sits
-    // on the boundary, with the space shared between the rows.
+    // on the boundary, with the space shared between the rows. So does one next to a
+    // header or footer with a fill, which would show on the wrong side of the rule.
     let inside = if y == 0 or y == nrows { none } else if groups.any(g => g.header and g.end == y) {
-      "header"
-    } else if groups.any(g => not g.header and g.start == y) { "footer" }
+      if not is-filled(y - 1) { "header" }
+    } else if groups.any(g => not g.header and g.start == y) { if not is-filled(y) { "footer" } }
     if inside == "header" { extra-bottom.at(y - 1) += above + thickness + below } else if inside == "footer" {
       extra-top.at(y) += above + thickness + below
     } else {
