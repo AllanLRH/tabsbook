@@ -496,14 +496,12 @@ def test_relative_text_sizes_apply_once(rule, order, typeset):
 
 @pytest.mark.parametrize("vline", ["", "table.vline(x: 1), "])
 @pytest.mark.parametrize("footer", ["", "midrule(), table.footer([f], [g]), "])
-@pytest.mark.parametrize("fill", ["none", "silver"])
-def test_rules_above_headers_repeated_below_another(vline, footer, fill, typeset):
+@pytest.mark.parametrize("level, fill", [(2, "none"), (2, "silver"), (1, "none")])
+def test_rules_above_later_headers(vline, footer, level, fill, typeset):
     def section(name):
         rows = ", ".join(f"[{name}{n}], [x]" for n in range(5))
         rows += f", table.cell(fill: {fill})[{name}5], [x]"
-        return (
-            f"midrule(), table.header(level: 2, [Sub], [{name}]), midrule(), {rows}, "
-        )
+        return f"midrule(), table.header(level: {level}, [Sub], [{name}]), midrule(), {rows}, "
 
     table = f"#table(columns: 2, {vline}toprule(), table.header([Main], [x]), "
     table += f"{section('a')}{section('b')}{section('c')}{footer}bottomrule())\n"
@@ -520,7 +518,7 @@ def test_rules_above_headers_repeated_below_another(vline, footer, fill, typeset
     assert len(pages) > 2 * len(heights)
     for number, page in enumerate(pages, 1):
         ys = [y for _, _, y, weight in page["rules"] if weight < 2]  # not the fills
-        assert all(b - a > 8 for a, b in pairwise(ys)), f"page {number}: {ys}"
+        assert all(b - a > 8 or b == a for a, b in pairwise(ys)), f"page {number}: {ys}"
         words = [(text, y) for text, _, y in page["words"]]
         if ("Main", words[0][1]) in words and len(words) > 4:
             second = min(y for _, y in words if y > words[0][1] + 1)

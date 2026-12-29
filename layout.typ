@@ -430,18 +430,17 @@
   // Rows that break across pages need care next to vertical and trimmed rules. So
   // do page breaks at a rule, next to a header or footer that is repeated there.
   let repeats = groups.filter(group => children.at(group.number).fields().at("repeat", default: true))
-  // Whether a header starts at `y` that is repeated below another one, not instead of
-  // it. Not after a merged cell, which could leave the rule on an earlier page.
+  // Whether a header starts at `y` that is repeated below another one, not instead of it.
   let level(group) = children.at(group.number).fields().at("level", default: 1)
   let is-sub-header(y) = groups.any(group => group.header and group.start == y and repeats.any(other => (
     other.header and other.end < y and level(other) < level(group)
-  ))) and range(ncols).all(x => cells.at(slots.at(_key(x, y - 1))).rowspan == 1)
+  )))
   let has-breaks = repeats.len() > 0 or it.row-gutter.len() > 0
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
-    let is-inner = 0 < int(y) and int(y) < nrows and (
-      is-sub-header(int(y)) or groups.all(group => int(y) not in (group.start, group.end))
-    )
+    let is-inner = 0 < int(y) and int(y) < nrows and groups.all(group => (
+      int(y) != if group.header { group.end } else { group.start }
+    ))
     let is-rule(marker) = marker.kind != "addlinespace"
     // Over a gutter, vertical rules reach for the next row, which has to be there.
     if vrules.len() > 0 and it.row-gutter.len() > 0 { range(int(y) - 2, int(y) + 2) } else if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
@@ -539,8 +538,9 @@
           if str(x + 1) in way { way.insert(str(x), none) }
           continue
         }
-        // A merged cell may start on an earlier page, and would leave the rule there.
-        let is-tall = inside == none and over != none and cells.at(over).rowspan > 1
+        // A merged cell may start on an earlier page, and would leave the rule there. In a
+        // sub-header, the rule ends up on that of the header above when repeated.
+        let is-tall = over != none and cells.at(over).rowspan > 1 and (inside == none or is-above-sub)
         let host = (if under-first or is-tall { (under, over) } else { (over, under) }).find(id => (
           id != none and cells.at(id).x == x and str(x + cells.at(id).colspan) in way
         ))
