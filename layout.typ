@@ -381,6 +381,12 @@
   value.ratio + value.length.to-absolute()
 }
 
+/// What `inset` has more than `own` on each side. (Typst remembers the result for the
+/// next cell with the same.)
+#let _missing(inset, own) = {
+  for (side, value) in inset { ((side): value - _absolute(_side(own, side))) }
+}
+
 /// The strokes of the cells that make up `hlines` and `vlines`, by position and side.
 /// Returns `none` if they can't, or if the table already has strokes that would show.
 /// `apart` has the rows with a page break in them or right below.
@@ -450,11 +456,16 @@
 /// done from outside, before Typst lays out the lines of a table.
 #let with-plans(body) = context {
   let plans = ()
+  let seen = ()
   for plan in query(label("tabsbook:plan")).map(plan => plan.value) {
-    let known = plans.position(other => other.children == plan.children)
-    if known == none { plans.push(plan) } else if plans.at(known) != plan {
-      plans.at(known).strokes = none // the same table at another text size
+    // `in` first: a closure for each pair of tables is slow.
+    if plan.children not in seen {
+      seen.push(plan.children)
+      plans.push(plan)
+      continue
     }
+    let known = plans.position(other => other.children == plan.children)
+    if plans.at(known) != plan { plans.at(known).strokes = none } // the same table at another text size
   }
   // One rule for all tables with the same strokes. Many rules slow down everything.
   let rules = ()
@@ -857,9 +868,9 @@
     body.func() == place or body.fields().at("children", default: ()).any(it => it.func() == place)
   }
   let is-marked-row(cell) = cell.y in watched or cell.y + cell.rowspan - 1 in watched
-  let is-drawn(id) = not html and (
-    segments.at(id).len() > 0 or uprights.at(id).len() > 0 or is-marked-row(cells.at(id))
-  )
+  let drawn-cells = cells.zip(segments, uprights).map(((cell, segments, uprights)) => {
+    not html and (segments.len() > 0 or uprights.len() > 0 or is-marked-row(cell))
+  })
   // Keeps a line of text from becoming a paragraph beside something placed, with its
   // indent and show rules.
   let alone = pad.with(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt)
@@ -908,7 +919,7 @@
     // The body stays as it is where possible: rules such as `show table.cell` of the
     // `zero` package read it. What is drawn goes around the cell, see `draw` below. But
     // something placed in the cell has to see the whole height of the cell.
-    let draws-inside = is-drawn(id) and has-placed(item)
+    let draws-inside = drawn-cells.at(id) and has-placed(item)
     if has-frame or draws-inside { body = { set block(..block-settings); body } }
     if draws-inside { body = surround(id, inset, if has-placed(item) { body } else { alone(body) }) }
     let result = table.cell(..fields, inset: inset, body)
@@ -922,7 +933,7 @@
   let all-items = children.map(child => if _is-group(child) { child.children } else { child }).flatten()
   all-items = all-items.filter(item => item.func() not in (table.hline, table.vline))
   for (id, cell) in cells.enumerate() {
-    if is-drawn(id) { drawn.insert(_key(cell.x, cell.y), id) }
+    if drawn-cells.at(id) { drawn.insert(_key(cell.x, cell.y), id) }
   }
   let draw(it) = {
     if outline.depth != depth { return it }
@@ -956,20 +967,19 @@
     if is-empty(id, it.body) { inset.top += line-height }
     let zero = (left: 0pt, right: 0pt, top: 0pt, bottom: 0pt)
     let alignment = align.alignment
-    let result = if is-drawn(id) and id < all-items.len() and has-placed(all-items.at(id)) {
+    let result = if drawn-cells.at(id) and id < all-items.len() and has-placed(all-items.at(id)) {
       // It has to see the whole height of the cell, so nothing may come between.
       set block(.._bare)
       pad(..inset, surround(id, inset, { set block(..block-settings); it.body }))
     } else {
-      let missing = (:)
-      for (side, value) in inset { missing.insert(side, value - _absolute(_side(it.inset, side))) }
+      let missing = _missing(inset, it.inset)
       set block(.._bare)
       let body = pad(..missing, {
         set align(alignment)
         set block(..block-settings)
         it
       })
-      if is-drawn(id) { surround(id, zero, body) } else { body }
+      if drawn-cells.at(id) { surround(id, zero, body) } else { body }
     }
     if it.align == auto { result } else { align(it.align, result) }
   }
