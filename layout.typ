@@ -223,30 +223,35 @@
   )
 }
 
-/// The inline maths in a cell. Boxes, nested tables and the like take care of
-/// their own height.
-#let _inline-maths(body) = {
+/// The inline maths in a cell, each as a function that puts something in its place
+/// with the same styles, together with the maths. Boxes, nested tables and the
+/// like take care of their own height.
+#let _inline-maths(body, wrap: it => it) = {
   if type(body) != content { return () }
-  if body.func() == math.equation { return if body.block { () } else { (body,) } }
-  if body.has("children") and body.func() == ([a] + [b]).func() { return body.children.map(_inline-maths).flatten() }
-  if body.has("child") { return _inline-maths(body.child) }
-  if body.func() in (strong, emph, std.align) { return _inline-maths(body.body) }
+  let kind = body.func()
+  if kind == math.equation { return if body.block { () } else { ((wrap: wrap, maths: body),) } }
+  if kind == ([a] + [b]).func() { return body.children.map(_inline-maths.with(wrap: wrap)).flatten() }
+  // Something with styles, such as `text(red)[..]`.
+  if body.has("child") { return _inline-maths(body.child, wrap: it => wrap(kind(it, body.styles))) }
+  if kind in (strong, emph, underline, overline, strike, highlight, smallcaps, link, std.align) {
+    return _inline-maths(body.body, wrap: wrap)
+  }
   ()
 }
 
 /// How far inline maths sticks out of its line, above and below. Typst allows up
 /// to 0.7 of the paragraph leading, and makes the line taller for the rest.
-#let _overhang(equation) = {
-  let slack = 0.7 * par.leading.to-absolute()
+#let _overhang((wrap, maths)) = {
+  let slack = measure(wrap(box(height: 0.7 * par.leading))).height
   // With no leading, the line reaches as far as the maths or the text edges,
   // whichever is more. A huge edge on one side leaves the extent on the other.
   let far = 1000pt
   let extent(top-edge, bottom-edge) = measure({
     set par(leading: 0pt)
     set text(top-edge: top-edge, bottom-edge: bottom-edge)
-    equation
+    wrap(maths)
   }).height - far
-  let above = extent(0pt, -far) - measure([x]).height
+  let above = extent(0pt, -far) - measure(wrap[x]).height
   let below = extent(far, 0pt)
   (above, below).map(length => calc.clamp(length.pt(), 0, slack.pt()) * 1pt)
 }
@@ -293,6 +298,24 @@
   place(std.left + top, dy: 100pt, mark("down"))
   body
   place(std.left + bottom, mark("to"))
+}
+
+/// The pieces of horizontal rules in a cell. `left` and `width` are the inset and
+/// the cell's width seen from its content. (Not a closure in `rebuild`: Typst would
+/// hash everything it captures for every cell.)
+#let _draw-segments(segments, inset, left, width, is-rtl) = for segment in segments {
+  if is-rtl { (segment.left, segment.right) = (segment.right, segment.left) }
+  let down = if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset }
+  place(
+    std.left + if segment.side == "top" { top } else { bottom },
+    dx: segment.left - left,
+    dy: down,
+    // A trim can be longer than the cell, which only shows once it is laid out.
+    layout(size => {
+      let length = width.ratio * size.width + width.length - segment.left - segment.right
+      if length > 0pt { _line(length, 0deg, segment.stroke) }
+    }),
+  )
 }
 
 /// Rebuild a table that contains markers, and return any other table unchanged.
@@ -355,6 +378,14 @@
     let y = str(marker.y)
     by-row.insert(y, by-row.at(y, default: ()) + (marker,))
   }
+  // Rows that break across pages need care next to vertical and trimmed rules.
+  let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
+  let watched = by-row.pairs().map(((y, markers)) => {
+    if vrules.len() > 0 { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
+  }).flatten().dedup()
+  let table-id = here()
+  let broken = if watched.len() > 0 { _broken-rows(table-id) } else { () }
+
   for (y, markers) in by-row {
     let y = int(y)
     let (above, rules, thickness, below) = _spacing(markers, options)
@@ -422,7 +453,12 @@
         let over = if y > 0 { slots.at(_key(x, y - 1)) }
         let under = if y < nrows { slots.at(_key(x, y)) }
         if over == under { x += 1; continue } // a merged cell crosses the rule
-        let hosts = if inside == "header" { (over,) } else { (under, over) }
+        // The cell above, if there is one: at a page break, the rule stays below its
+        // row. Not if that row breaks itself, as the cell may end on an earlier page,
+        // nor over a gutter, as Typst draws a rule at the lower end of that.
+        let hosts = if inside == "header" { (over,) } else if inside == "footer" or (
+          y - 1 in broken or (y > 0 and _row-gutter-after(it.row-gutter, y - 1) != 0pt)
+        ) { (under, over) } else { (over, under) }
         let host = hosts.find(id => id != none and cells.at(id).x == x and x + cells.at(id).colspan <= end)
         assert(
           host != none,
@@ -464,43 +500,51 @@
   let or-zero(gap) = if gap == none { 0pt } else { gap }
   let uprights = cells.map(_ => ())
   let is-gapped(rule, y) = rule.gaps.at(y) != (top: none, bottom: none)
-  let table-id = here()
-  let gapped = range(nrows).filter(y => vrules.any(rule => shown(rule, y) and is-gapped(rule, y)))
   // In a row that breaks, a cell only reaches its first page. Typst draws the line
   // there too, without the space.
-  let broken = if gapped.len() > 0 { _broken-rows(table-id) } else { () }
-  for rule in vrules {
+  for (number, rule) in vrules.enumerate() {
     // How far to reach over the gutter to the next row, if nothing is in the way.
     let bridge(y) = if y < 0 or y + 1 >= nrows or not shown(rule, y) or not shown(rule, y + 1) { 0pt } else if (
       rule.gaps.at(y).bottom != none or rule.gaps.at(y + 1).top != none
     ) { 0pt } else { _row-gutter-after(it.row-gutter, y) }
-    let is-native(y) = y in broken or not is-gapped(rule, y)
+    let rows = range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y))
+    // The cells to draw in. They have to end where the space is, which a merged one
+    // may not. One that covers more rows takes care of them all.
+    let hosts = (:)
+    for y in rows.filter(y => y not in broken and is-gapped(rule, y)) {
+      let gap = rule.gaps.at(y)
+      let host = (rule.x, rule.x - 1)
+        .filter(x => 0 <= x and x < ncols)
+        .map(x => slots.at(_key(x, y)))
+        .filter(id => {
+          let cell = cells.at(id)
+          (gap.top == none or cell.y == y) and (gap.bottom == none or cell.y + cell.rowspan == y + 1)
+        })
+        .sorted(key: id => cells.at(id).rowspan)
+        .at(0, default: none)
+      if host != none { hosts.insert(str(host), range(cells.at(host).y, cells.at(host).y + cells.at(host).rowspan)) }
+    }
+    let covered = hosts.values().flatten()
+    let is-native(y) = y not in covered
     // Typst's lines stick out by half their weight. A piece that meets one stops
     // before that, as an overlap would show in a transparent colour.
     let reach(y, next) = {
       let meets = 0 <= next and next < nrows and shown(rule, next) and is-native(next)
       let open = if next > y { rule.gaps.at(y).bottom } else { rule.gaps.at(y).top } == none
-      bridge(calc.min(y, next)) - if meets and open { rule.stroke.thickness / 2 } else { 0pt }
+      // Of two pieces that meet, the upper one crosses the gutter.
+      let across = if next > y or meets { bridge(calc.min(y, next)) } else { 0pt }
+      across - if meets and open { rule.stroke.thickness / 2 } else { 0pt }
     }
-    for y in range(rule.start, calc.min(rule.end, nrows)).filter(y => shown(rule, y)) {
-      let gap = rule.gaps.at(y)
-      if is-native(y) {
-        // One line for all rows in a run, so that it also crosses their gutters.
-        let last = if native.len() > 0 { native.last() }
-        if last != none and last.at("run", default: none) == rule.x and last.end == y and bridge(y - 1) == (
-          _row-gutter-after(it.row-gutter, y - 1)
-        ) { native.last().end = y + 1 } else {
-          native.push((run: rule.x, x: rule.x, start: y, end: y + 1, stroke: rule.stroke))
-        }
-        continue
+    for y in rows.filter(is-native) {
+      // One line for all rows in a run, so that it also crosses their gutters.
+      let last = if native.len() > 0 { native.last() }
+      if last != none and last.at("run", default: none) == number and last.end == y and bridge(y - 1) == (
+        _row-gutter-after(it.row-gutter, y - 1)
+      ) { native.last().end = y + 1 } else {
+        native.push((run: number, x: rule.x, start: y, end: y + 1, stroke: rule.stroke))
       }
-      let beside(x) = if 0 <= x and x < ncols { slots.at(_key(x, y)) }
-      // The cell has to end where the space is, which a merged one may not.
-      let host = (beside(rule.x), beside(rule.x - 1)).find(id => id != none and {
-        let cell = cells.at(id)
-        (gap.top == none or cell.y == y) and (gap.bottom == none or cell.y + cell.rowspan == y + 1)
-      })
-      if host == none { continue }
+    }
+    for host in hosts.keys().map(int) {
       let cell = cells.at(host)
       let last = cell.y + cell.rowspan - 1
       uprights.at(host).push((
@@ -555,28 +599,26 @@
     let (left, right) = (inset.left + 0%, inset.right + 0%)
     let width = (100% + left.length + right.length) / (1 - (left.ratio + right.ratio) / 100%)
     let left = width * (left.ratio / 100%) + left.length
-    let drawn = if not html {
-      for segment in segments.at(id) {
-        if is-rtl { (segment.left, segment.right) = (segment.right, segment.left) }
-        let down = if segment.side == "top" { segment.offset - inset.top } else { inset.bottom - segment.offset }
-        place(
-          std.left + if segment.side == "top" { top } else { bottom },
-          dx: segment.left - left,
-          dy: down,
-          _line(width - segment.left - segment.right, 0deg, segment.stroke),
-        )
-      }
+    // In a cell that breaks across pages, what comes before the body ends up on the
+    // first page and what comes after it on the last.
+    let (before, after) = if html { (none, none) } else { (
+      _draw-segments(segments.at(id).filter(it => it.side == "top"), inset, left, width, is-rtl),
+      _draw-segments(segments.at(id).filter(it => it.side == "bottom"), inset, left, width, is-rtl),
+    ) }
+    if not html {
       for piece in uprights.at(id) {
         let dx = if is-rtl { if piece.at-start { width - left } else { -left - piece.gutter } } else if piece.at-start {
           -left
         } else { width - left + piece.gutter }
-        _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
+        before += _upright(dx, inset.top - piece.top, inset.bottom - piece.bottom, piece.stroke)
       }
     }
     // Beside something placed, a line of text becomes a paragraph, with its indent
     // and show rules. The `pad` keeps the text to itself.
-    let marked = not html and cell.y in gapped
-    if drawn != none or marked { body = drawn + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) }
+    let marked = not html and cell.y in watched
+    if before != none or after != none or marked {
+      body = before + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) + after
+    }
     if marked { body = _mark-row(body, table-id, cell.y) }
     let result = table.cell(..fields, inset: inset, body)
     if label == none { result } else { [#result#label] }
@@ -613,6 +655,6 @@
     let _ = line.remove("run", default: none)
     table.vline(..line)
   }))
-  if not html and gapped.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
+  if not html and watched.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
   if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else { pad(..outer, result) }
 }

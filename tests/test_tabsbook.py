@@ -222,13 +222,28 @@ def test_ordinary_inline_maths_keeps_the_row_height(maths, typeset):
     assert (l - k, m - l) == pytest.approx((12, 12), abs=TOLERANCE)
 
 
-@pytest.mark.parametrize("fraction", ["$display(a/b)$", "[*in $display(a/b)$*]"])
+@pytest.mark.parametrize(
+    "fraction",
+    [
+        "$display(a/b)$",
+        "[*in $display(a/b)$*]",
+        "underline[$display(a/b)$]",
+        'link("https://typst.app")[$display(a/b)$]',
+        "text(blue)[$display(a/b)$]",
+    ],
+)
 def test_rows_make_room_for_tall_inline_maths(fraction, typeset):
     k, l, m, n = row_baselines(
         typeset, ("k", "[gyp]"), ("l", fraction), ("m", fraction), ("n", "[z]")
     )
     # The same rows in LaTeX. Its maths font has slightly different heights.
     assert (l - k, m - l, n - m) == pytest.approx((14.67, 17.93, 15.26), abs=0.4)
+
+
+def test_maths_is_measured_in_its_own_size(typeset):
+    fraction = "text(20pt)[$display(a/b)$]"
+    k, l = row_baselines(typeset, ("k", fraction), ("l", fraction))
+    assert l - k > 2 * 17.9
 
 
 def test_room_in_the_inset_is_used_for_tall_inline_maths(typeset):
@@ -456,18 +471,83 @@ def test_a_breaking_row_does_not_affect_other_tables(typeset):
         assert_rule_beside_numbers(page)
 
 
-@pytest.mark.parametrize("options", ["", "row-gutter: 8pt,"])
-def test_pieces_of_a_vertical_rule_do_not_overlap(options, tmp_path):
-    source = f"#table(columns: 2, {options} table.vline(x: 1, stroke: 4pt), toprule(),"
-    source += "..range(8).map(i => [#i]), bottomrule())"
+# Row spans that overlap, with a cell of one row to draw in, and without.
+STAGGERED = (
+    "table.cell(rowspan: 2)[a], [b], [1], table.cell(rowspan: 2)[c], [2], [d], [3],"
+)
+MORE_STAGGERED = (
+    "table.cell(rowspan: 2)[a], [b], [1], table.cell(rowspan: 3)[c], [2],"
+    " table.cell(rowspan: 2)[d], [3], [4],"
+)
+
+
+@pytest.mark.parametrize(
+    "options, cells",
+    [
+        ("", "..range(12).map(i => [#i]),"),
+        ("row-gutter: 8pt,", "..range(12).map(i => [#i]),"),
+        ("row-gutter: 8pt,", "..range(6).map(i => [#i]),"),
+        ("", STAGGERED),
+        ("", MORE_STAGGERED),
+        ("row-gutter: 8pt,", MORE_STAGGERED),
+    ],
+)
+def test_pieces_of_a_vertical_rule_do_not_overlap(options, cells, tmp_path):
+    source = f"#table(columns: 3, {options} table.vline(x: 1, stroke: 4pt), toprule(),"
+    source += f" {cells} bottomrule())"
     result = run(SETUP + "#show: booktabs\n" + source, tmp_path / "out.pdf")
     assert result.returncode == 0, result.stderr
     with pdfplumber.open(tmp_path / "out.pdf") as document:
         lines = [x for x in document.pages[0].lines if x["height"] > x["width"]]
     ends = sorted((line["top"], line["bottom"]) for line in lines)
-    assert len(ends) == 3
+    assert len(ends) > 1
     for (_, bottom), (top, _) in pairwise(ends):
         assert top == pytest.approx(bottom, abs=0.01)
+
+
+def test_vertical_rules_in_one_place_keep_their_strokes(tmp_path):
+    source = (
+        "#show: booktabs\n#table(columns: 2, table.vline(x: 1, end: 2, stroke: red),"
+        " table.vline(x: 1, start: 2, stroke: blue), ..range(8).map(i => [#i]), bottomrule())"
+    )
+    result = run(SETUP + source, tmp_path / "out.svg")
+    assert result.returncode == 0, result.stderr
+    colours = re.findall(r'stroke="(#\w+)"', (tmp_path / "out.svg").read_text())
+    assert {"#ff4136", "#0074d9"} <= set(colours)
+    assert colours.count("#ff4136") == 1
+
+
+def test_trimmed_rules_stay_with_the_row_above_at_a_page_break(typeset):
+    rows = "..range(30).map(i => ([#i], [x], cmidrule(0, 2, trim: 3pt))).flatten(),"
+    pages = typeset(
+        SETUP + "#show: booktabs\n#table(columns: 2, toprule(), table.header([A], [B]),"
+        f" midrule(), {rows} [y], [z], bottomrule())"
+    )
+    assert len(pages) > 1
+    for page in pages:
+        _, midrule, first, *_ = page["rules"]
+        assert first[2] - midrule[2] > 12
+
+
+def test_a_trimmed_rule_after_a_row_that_breaks(typeset):
+    long = "[#range(30).map(i => [#i]).join(linebreak())]"
+    first, *_, last = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: 2, toprule(), {long}, [b], cmidrule(0, 2, trim: 3pt),"
+        " [x], [y], bottomrule())"
+    )
+    assert all(rule[3] == pytest.approx(0.8) for rule in first["rules"])
+    top, trimmed, _ = last["rules"]
+    assert trimmed[0] == pytest.approx(3, abs=0.01)
+    assert top[1] - 0.4 - trimmed[1] == pytest.approx(3, abs=0.01)
+
+
+def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), [a], [b], cmidrule(0, 1, trim: 2cm), [c], [d], bottomrule())"
+    )
+    assert len(page["rules"]) == 2
 
 
 @pytest.mark.parametrize("setting", ["dir: rtl", 'lang: "ar"'])
