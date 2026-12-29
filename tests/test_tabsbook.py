@@ -635,6 +635,70 @@ def test_vertical_rules_end_where_they_should_beside_merged_cells(typeset):
     assert min(y0 for _, y0, _, _ in page["verticals"]) > baseline
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "midrule()",
+        "cmidrule(0, 2, trim: 3pt)",
+        'cmidrule(0, 1, trim: "r"), cmidrule(1, 2)',
+    ],
+)
+@pytest.mark.parametrize("footer", ["", "midrule(), table.footer([S], [T]),"])
+@pytest.mark.parametrize("place", ["", "#show: columns.with(2)"])
+def test_no_double_rules_at_page_breaks(rule, footer, place, typeset):
+    rows = [f"[{i}], [x]" for i in range(40)]
+    body = f", {rule}, ".join(rows)
+    pages = typeset(
+        SETUP
+        + f"#show: booktabs\n{place}\n#table(columns: 2, toprule(), table.header([A], [B]),"
+        f" midrule(), {body}, {footer} bottomrule())"
+    )
+    assert len(pages) > 1
+    for page in pages:
+        for column in {round(rule[0] / 100) for rule in page["rules"]}:
+            heights = sorted(
+                {round(r[2], 1) for r in page["rules"] if round(r[0] / 100) == column}
+            )
+            assert min(b - a for a, b in pairwise(heights)) > 12
+
+
+def test_a_rule_above_a_broken_row_is_drawn_once(typeset):
+    long = r" \ ".join("x" * 20)
+    pages = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), table.header([A], [B]), midrule(),"
+        f" [a], [b], midrule(), [c], [{long}], bottomrule())"
+    )
+    assert len(pages) > 1
+    for page in pages[1:]:
+        assert len({round(rule[2], 1) for rule in page["rules"]}) == 3
+
+
+@pytest.mark.parametrize("direction", ["ltr", "rtl"])
+def test_rules_stay_between_cells_of_different_widths(direction, typeset):
+    [page] = typeset(
+        SETUP
+        + f"#set text(dir: {direction})\n#show: booktabs\n#table(columns: 3, toprule(), table.header([A], [B], [C]),"
+        " midrule(), [a], [b], [c], midrule(), table.cell(colspan: 3, inset: (x: 9pt))[d], midrule(),"
+        " [e], [f], [g], midrule(), table.footer([S], [T], [U]), bottomrule())"
+    )
+    assert len({round(rule[2], 1) for rule in page["rules"]}) == 6
+
+
+@pytest.mark.parametrize(
+    "rule", ["midrule()", "cmidrule(0, 1)", "cmidrule(0, 2, trim: 1pt)"]
+)
+def test_a_rule_goes_below_the_merged_cell_before_it(rule, typeset):
+    [page] = typeset(
+        SETUP
+        + "#show: booktabs\n#table(columns: 2, toprule(), [a], table.cell(rowspan: 4)[E], [b],"
+        f" table.cell(rowspan: 2)[c], {rule}, [d], [e], bottomrule())"
+    )
+    baseline = {text: y for text, _, y in page["words"]}
+    _, middle, _ = page["rules"]
+    assert baseline["c"] < middle[2] < baseline["d"]
+
+
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
     [page] = typeset(
         SETUP

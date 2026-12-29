@@ -67,16 +67,13 @@
     for item in if grouped { child.children } else { (child,) } {
       let marker = _marker-of(item)
       if marker != none {
-        // Below rows that are entirely covered from above, as for `table.hline`.
-        if calc.rem(index, ncols) == 0 {
-          let row = calc.quo(index, ncols)
-          while range(ncols).all(x => {
-            let id = slots.at(_key(x, row), default: none)
-            id != none and cells.at(id).y < row
-          }) { row += 1 }
-          index = row * ncols
-        }
-        markers.push((..marker, y: calc.ceil(index / ncols)))
+        // Below rows that are entirely covered from above: the next cell comes after them.
+        let row = calc.ceil(index / ncols)
+        while range(ncols).all(x => {
+          let id = slots.at(_key(x, row), default: none)
+          id != none and cells.at(id).y < row
+        }) { row += 1 }
+        markers.push((..marker, y: row))
         continue
       }
       if item.func() == table.vline {
@@ -280,27 +277,48 @@
   place(std.left + bottom, dx: dx, dy: below, [#metadata(none)#label("tabsbook:end")])
 }
 
-/// The rows that break across pages or columns, found from the marks `_mark-row`
-/// places in their cells. `table-id` is the location of the table.
-#let _broken-rows(table-id) = {
+/// Where a table breaks across pages or columns, found from the marks `_mark-row`
+/// places in its cells: inside the rows in `broken`, and just above those in
+/// `split`. `table-id` is the location of the table.
+#let _breaks(table-id) = {
+  let nothing = (broken: (), split: ())
   // Without an end to the search, every table would look through all later ones.
   let end = query(selector(label("tabsbook:done")).after(table-id)).find(mark => mark.value == table-id)
-  if end == none { return () } // not laid out yet
+  if end == none { return nothing } // not laid out yet
   let find(name) = query(
     selector(label("tabsbook:" + name)).after(table-id).before(end.location()),
   ).filter(mark => mark.value.table == table-id)
   let (from, down, to) = ("from", "down", "to").map(find)
-  if from.len() != down.len() or from.len() != to.len() { return () }
-  from.zip(down, to).filter(marks => {
+  if from.len() != down.len() or from.len() != to.len() { return nothing }
+
+  let cells = from.zip(down, to).map(marks => {
     let (from, down, to) = marks.map(mark => mark.location().position())
-    // In one piece, the end is straight down from the start, also if rotated.
-    let sideways = (down.x - from.x).pt() * (to.y - from.y).pt() - (down.y - from.y).pt() * (to.x - from.x).pt()
-    from.page != to.page or calc.abs(sideways) > 100
-  }).map(((from, ..)) => from.value.row).dedup()
+    (..marks.at(0).value, from: from, down: down, to: to)
+  })
+  // In one piece, the table goes straight down, also if rotated.
+  let is-apart(cell, point) = {
+    let (from, down) = (cell.from, cell.down)
+    let sideways = (down.x - from.x).pt() * (point.y - from.y).pt() - (down.y - from.y).pt() * (point.x - from.x).pt()
+    from.page != point.page or calc.abs(sideways) > 100
+  }
+  let by-place = (:)
+  for cell in cells { by-place.insert(_key(cell.x, cell.row), cell) }
+  (
+    broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(),
+    split: cells.filter(cell => {
+      let above = by-place.at(_key(cell.x, cell.row - 1), default: none)
+      if above == none { return false }
+      // The next column starts further up. Not sideways, as merged cells and those
+      // with an inset of their own are.
+      let (from, down, to) = (above.from, above.down, above.to)
+      let downwards = (down.x - from.x).pt() * (cell.from.x - to.x).pt() + (down.y - from.y).pt() * (cell.from.y - to.y).pt()
+      to.page != cell.from.page or downwards < -500
+    }).map(cell => cell.row).dedup(),
+  )
 }
 
-#let _mark-row(body, table-id, row) = {
-  let mark(name) = [#metadata((table: table-id, row: row))#label("tabsbook:" + name)]
+#let _mark-row(body, table-id, cell) = {
+  let mark(name) = [#metadata((table: table-id, row: cell.y, x: cell.x))#label("tabsbook:" + name)]
   place(std.left + top, mark("from"))
   place(std.left + top, dy: 100pt, mark("down"))
   body
@@ -392,13 +410,17 @@
     (cell.fill, table.cell.fill, table-fill(cell.x, cell.y)).find(fill => fill != auto) not in (auto, none)
   })
 
-  // Rows that break across pages need care next to vertical and trimmed rules.
+  // Rows that break across pages need care next to vertical and trimmed rules. So
+  // do page breaks at a rule, next to a header or footer that is repeated there.
+  let repeats = groups.filter(group => children.at(group.number).fields().at("repeat", default: true))
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
-    if vrules.len() > 0 { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
+    let is-inner = 0 < int(y) and int(y) < nrows and groups.all(group => int(y) not in (group.start, group.end))
+    let is-rule(marker) = marker.kind != "addlinespace"
+    if vrules.len() > 0 or (is-inner and repeats.len() > 0 and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
   let table-id = here()
-  let broken = if watched.len() > 0 { _broken-rows(table-id) } else { () }
+  let (broken, split) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: ()) }
 
   for (y, markers) in by-row {
     let y = int(y)
@@ -418,6 +440,14 @@
       if y == 0 { outer.top += above } else { extra-bottom.at(y - 1) += above + half }
       if y == nrows { outer.bottom += below } else { extra-top.at(y) += half + below }
     }
+
+    // At a page break, a rule would double the one of the repeated header or footer.
+    // It goes to the end of the page, where Typst's closing rule covers it.
+    let at-break = repeats.len() > 0 and y in split
+    if at-break and (y - 1 in broken or repeats.any(group => not group.header)) { rules = () }
+
+    // Typst repeats the rule above a row that breaks on each page the row goes on to.
+    let is-repeated = repeats.len() > 0 and y in broken
 
     let pieces = ()
     for rule in rules.filter(rule => rule.stroke != none) {
@@ -457,7 +487,7 @@
     }
 
     for (start, end, left, right, ..rule) in pieces {
-      if inside == none and left == 0pt and right == 0pt {
+      if inside == none and left == 0pt and right == 0pt and not at-break and not is-repeated {
         hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke))
         continue
       }
@@ -468,7 +498,7 @@
       // row breaks itself, as the cell may end on an earlier page, nor over a gutter,
       // as Typst draws a rule at the lower end of that.
       let under-first = inside == "footer" or (
-        inside == none and (y - 1 in broken or gutter != 0pt)
+        inside == none and not at-break and (y - 1 in broken or gutter != 0pt)
       )
       // From the right: the cell to use at each column, if the end can be reached.
       let way = (str(end): none)
@@ -656,7 +686,7 @@
     if before != none or after != none or marked {
       body = before + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) + after
     }
-    if marked { body = _mark-row(body, table-id, cell.y) }
+    if marked { body = _mark-row(body, table-id, cell) }
     let result = table.cell(..fields, inset: inset, body)
     if label == none { result } else { [#result#label] }
   }
