@@ -411,6 +411,9 @@ RULES += " [d], [e], [f], [g], [h], [i], midrule(), [j], [k], [l], bottomrule()"
         "#set par(first-line-indent: (amount: 2em, all: true))",
         "#set line(length: 3pt, stroke: (paint: red, thickness: 5pt, dash: (1pt, 2pt)), angle: 20deg)",
         "#set block(above: 3em, below: 3em)",
+        "#set block(inset: 3pt)",
+        "#set block(stroke: 1pt, fill: yellow, radius: 3pt)",
+        "#set pad(9pt)",
         "#set par(leading: 3em, spacing: 3em, justify: true)",
         "#show table.cell: it => { set text(blue); it }",
         "#show par: it => { v(1em); it }",
@@ -428,6 +431,24 @@ def test_document_settings_do_not_leak_into_tables(setting, typeset):
             assert ours == pytest.approx(theirs, abs=0.01)
     for ours, theirs in zip(page["words"], plain["words"]):
         assert ours[1:] == pytest.approx(theirs[1:], abs=0.01)
+
+
+def test_blocks_in_cells_keep_their_settings(typeset):
+    def bottom(setting):
+        source = f"#show: booktabs\n{setting}\n#table(columns: 1, toprule(),"
+        [page] = typeset(SETUP + source + " [#block[x]], [y], bottomrule())")
+        return page["rules"][-1][2]
+
+    assert bottom("#set block(inset: 3pt)") == pytest.approx(bottom("") + 6, abs=0.01)
+
+
+def test_things_placed_in_a_cell_are_placed_in_the_whole_cell(typeset):
+    [page] = typeset(
+        SETUP + "#show: booktabs\n#table(columns: 2, align: horizon, toprule(),"
+        " [a#place(top)[b]], [#v(50pt)], cmidrule(0, 2, trim: 3pt), [], [], bottomrule())"
+    )
+    y = {word: y for word, _, y in page["words"]}
+    assert y["b"] < y["a"] - 15
 
 
 def test_partial_strokes_ignore_line_settings(tmp_path):

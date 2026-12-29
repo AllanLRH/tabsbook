@@ -191,6 +191,10 @@
 /// A line that ignores `set line(..)` in the document.
 #let _line(length, angle, stroke) = line(start: (0pt, 0pt), end: none, length: length, angle: angle, stroke: stroke)
 
+// `pad`, `layout` and the insides of a cell are blocks to Typst, so `set block(..)`
+// in the document would give them an inset or a frame too.
+#let _bare = (width: auto, height: auto, inset: 0pt, outset: 0pt, stroke: none, fill: none, radius: 0pt, clip: false)
+
 /// Space above a set of markers sharing a boundary, their rules, their
 /// thickness, and the space below. `addlinespace` replaces the rule's space on
 /// its side.
@@ -642,6 +646,10 @@
     }
   }
 
+  let block-settings = (
+    width: block.width, height: block.height, inset: block.inset, outset: block.outset,
+    stroke: block.stroke, fill: block.fill, radius: block.radius, clip: block.clip,
+  )
   let html = _html()
   let is-rtl = _is-rtl()
 
@@ -675,7 +683,9 @@
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }
     let body = fields.remove("body")
-    if body in ([], [ ]) and not html and id < first-filler and cell.rowspan == 1 { body = block(height: line-height) }
+    if body in ([], [ ]) and not html and id < first-filler and cell.rowspan == 1 {
+      body = block(.._bare, height: line-height)
+    }
     let label = fields.remove("label", default: none)
     let inset = (:)
     for side in ("left", "right", "top", "bottom") {
@@ -704,10 +714,21 @@
       }
     }
     // Beside something placed, a line of text becomes a paragraph, with its indent
-    // and show rules. The `pad` keeps the text to itself.
+    // and show rules. The `pad` keeps the text to itself. With something placed in
+    // the cell already it is one anyway, and that has to be placed in the whole cell.
+    let has-placed = body.func() == place or body.fields().at("children", default: ()).any(it => it.func() == place)
     let marked = not html and (cell.y in watched or cell.y + cell.rowspan - 1 in watched)
-    if before != none or after != none or marked {
-      body = before + pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body) + after
+    if not html {
+      body = {
+        set block(..block-settings)
+        body
+      }
+    }
+    if (before != none or after != none or marked) and not has-placed {
+      body = pad(left: 0pt, right: 0pt, top: 0pt, bottom: 0pt, body)
+    }
+    if before != none or after != none {
+      body = before + body + after
     }
     if marked { body = _mark-row(body, table-id, cell, inset) }
     let result = table.cell(..fields, inset: inset, body)
@@ -745,6 +766,18 @@
     let _ = line.remove("run", default: none)
     table.vline(..line)
   }))
+  if not html {
+    result = {
+      show table.cell: set block(.._bare)
+      result
+    }
+  }
   if not html and watched.len() > 0 { result += [#metadata(table-id)#label("tabsbook:done")] }
-  if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else { pad(..outer, result) }
+  if html or (outer.top == 0pt and outer.bottom == 0pt) { result } else {
+    set block(.._bare)
+    pad(left: 0pt, right: 0pt, ..outer, {
+      set block(..block-settings)
+      result
+    })
+  }
 }
