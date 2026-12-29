@@ -310,22 +310,25 @@
     let sideways = (down.x - from.x).pt() * (point.y - from.y).pt() - (down.y - from.y).pt() * (point.x - from.x).pt()
     from.page != point.page or calc.abs(sideways) > 100
   }
-  let ending = (:)
-  for cell in cells { ending.insert(str(cell.last), cell) }
-  (
-    broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(),
-    split: cells.filter(cell => {
-      let above = ending.at(str(cell.row - 1), default: none)
-      if above == none { return false }
+  // A row next to a break is the first of its number that is found, as headers are
+  // found again on every page, and the last above it.
+  let (ending, seen, split) = ((:), (:), ())
+  for cell in cells {
+    let above = ending.at(str(cell.row - 1), default: none)
+    if str(cell.row) not in seen and above != none {
       let (from, down, to) = (above.from, above.down, above.to)
-      if to.page != cell.from.page { return true }
       // In the next column, a row starts further up than it should. The marks are
       // inside the cells' insets, and `down` is 100pt below `from`.
       let distance = (down.x - from.x).pt() * (cell.from.x - to.x).pt() + (down.y - from.y).pt() * (cell.from.y - to.y).pt()
       let scale = calc.pow((down.x - from.x).pt(), 2) + calc.pow((down.y - from.y).pt(), 2)
-      distance * 100 < (above.bottom + cell.top - 1pt).pt() * scale
-    }).map(cell => cell.row).dedup(),
-  )
+      if to.page != cell.from.page or distance * 100 < (above.bottom + cell.top - 1pt).pt() * scale {
+        split.push(cell.row)
+      }
+    }
+    seen.insert(str(cell.row), true)
+    ending.insert(str(cell.last), cell)
+  }
+  (broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(), split: split)
 }
 
 #let _mark-row(body, table-id, cell, inset) = {
@@ -427,10 +430,17 @@
   // Rows that break across pages need care next to vertical and trimmed rules. So
   // do page breaks at a rule, next to a header or footer that is repeated there.
   let repeats = groups.filter(group => children.at(group.number).fields().at("repeat", default: true))
+  // Whether a header starts at `y` that is repeated below another one, not instead of it.
+  let level(group) = children.at(group.number).fields().at("level", default: 1)
+  let is-sub-header(y) = groups.any(group => group.header and group.start == y and repeats.any(other => (
+    other.header and other.end < y and level(other) < level(group)
+  )))
   let has-breaks = repeats.len() > 0 or it.row-gutter.len() > 0
   let is-trimmed(marker) = marker.at("left", default: none) != none or marker.at("right", default: none) != none
   let watched = by-row.pairs().map(((y, markers)) => {
-    let is-inner = 0 < int(y) and int(y) < nrows and groups.all(group => int(y) not in (group.start, group.end))
+    let is-inner = 0 < int(y) and int(y) < nrows and (
+      is-sub-header(int(y)) or groups.all(group => int(y) not in (group.start, group.end))
+    )
     let is-rule(marker) = marker.kind != "addlinespace"
     if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
@@ -446,7 +456,9 @@
     // of its space, so that both are repeated on every page. Any other rule sits
     // on the boundary, with the space shared between the rows. So does one next to a
     // header or footer with a fill, which would show on the wrong side of the rule.
-    let inside = if y == 0 or y == nrows { none } else if groups.any(g => g.header and g.end == y) {
+    // One above a header that is repeated below another lies in the row before it, or it
+    // would double the rule of the other.
+    let inside = if y == 0 or y == nrows { none } else if is-sub-header(y) or groups.any(g => g.header and g.end == y) {
       if not is-filled(y - 1) { "header" }
     } else if groups.any(g => not g.header and g.start == y) { if not is-filled(y) { "footer" } }
     if inside == "header" { extra-bottom.at(y - 1) += above + thickness + below } else if inside == "footer" {
@@ -459,7 +471,7 @@
     // At a page break, a rule would double the one of the repeated header or footer.
     // It goes to the end of the page, where Typst's closing rule covers it.
     let at-break = has-breaks and y in split
-    if at-break and (y - 1 in broken or repeats.any(group => not group.header)) { rules = () }
+    if at-break and (y - 1 in broken or inside == "header" or repeats.any(group => not group.header)) { rules = () }
 
     // Typst repeats the rules above and below a row that breaks on each of its pages.
     let is-repeated = repeats.len() > 0 and (y in broken or y - 1 in broken)
