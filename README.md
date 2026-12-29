@@ -165,9 +165,27 @@ The tabsbook code is at the top of this page. The others:
 
 To colour every horizontal rule: `#set table.hline(stroke: red)`.
 
-### Row height
+### LaTeX's look or Typst's
 
-LaTeX sets rows closer together than Typst does, and that is what makes the extra space around the rules stand out. tabsbook therefore uses LaTeX's row height and column gap in the tables it handles. An `inset` on the table or a cell still wins, except that `5pt` on a table can't be told apart from Typst's default. For Typst's usual padding, use `booktabs.with(inset: 5pt)`.
+Typst sets rows 1.4 times as far apart as LaTeX. The space around rules stands out less there, so it has to grow with the rows. Pick one of two looks:
+
+```typ
+#show: booktabs                         // LaTeX's rows and rules (default)
+```
+
+```typ
+#show: booktabs.with(..typst-spacing)   // Typst's rows, rules spaced to match
+```
+
+![The two looks, and Typst's rows without the matching space around rules](docs/spacing.png)
+
+The third table shows what goes wrong with only the row height changed: the rules and the space above _Mean_ stand out less.
+
+`typst-spacing` is an ordinary dictionary: `(inset: 5pt, above-rule: 0.24em, below-rule: 0.39em, line-space: 0.7em)`. Put your own options after it to change something: `booktabs.with(..typst-spacing, heavy: 1pt)`. For anything in between, set the same four options yourself.
+
+An `inset` on a table or cell still wins, except that `5pt` on a table can't be told apart from Typst's default.
+
+### Outer edges
 
 To align the outer columns with the ends of the rules, like LaTeX's `@{}`, set their outer inset to zero:
 

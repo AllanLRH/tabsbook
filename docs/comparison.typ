@@ -125,7 +125,9 @@ That brings it close. What remains is mostly the untrimmed rules and the missing
   ),
 )
 
-Plain Typst's rows are #calc.round(100 * (measured.typst.row / measured.latex.row - 1))% further apart than LaTeX's. Space around a rule only stands out when rows are close together, which is why tabsbook changes the row height too. If you prefer Typst's, use `booktabs.with(inset: 5pt)`.
+Plain Typst's rows are #calc.round(100 * (measured.typst.row / measured.latex.row - 1))% further apart than LaTeX's. Space around a rule only stands out when rows are close together, which is why tabsbook changes the row height too. If you prefer Typst's rows, the `typst-spacing` preset scales the space around rules by the same factor, so that the proportions stay LaTeX's. The table on the right has only the row height changed:
+
+#include "spacing.typ"
 
 #pagebreak(weak: true)
 = Rules under groups

@@ -34,13 +34,14 @@ If the `@preview` import isn't found, the package is unpublished: use `@local/ta
   - `trim`: `none`, `"l"`, `"r"`, `"lr"`, a length, or `(left: .., right: ..)`
 - `addlinespace()` or `addlinespace(length)`
 - `booktabs.with(heavy, light, thin, vertical, above-rule, below-rule, above-top, below-bottom, cmidrule-trim, line-space, inset)`, all named
+- `booktabs.with(..typst-spacing)`: Typst's taller rows, with the rule spacing scaled to match. Use it when the user wants a roomier table or Typst's usual look, not `inset: 5pt` alone
 
 ### Rules to follow
 
 1. Call the commands as direct children of `table`, `table.header` or `table.footer`, between complete rows. Never wrap them in `[..]` or `table.cell`.
 2. `cmidrule` columns are 0-based and end-exclusive. LaTeX `\cmidrule(lr){a-b}` becomes `cmidrule(a - 1, b, trim: "lr")`.
 3. Put column headings in `table.header(..)`. It repeats on each page and gives accessible output.
-4. Don't set `stroke` on the table: it is ignored. Don't add an `inset` to imitate LaTeX: that is the default.
+4. Don't set `stroke` on the table: it is ignored. Don't add an `inset` to imitate LaTeX: that is the default. For Typst's row height, use `typst-spacing`.
 5. Don't put two full-width rules between the same rows. It is an error.
 6. A column spanned with `table.cell(colspan: n)` still needs the rest of its row: add `[]` for empty cells.
 7. Avoid vertical rules. If asked for one, use `table.vline(x: 1)` as a direct child of `table`; it stops short of heavier or equal horizontal rules and breaks thinner ones.

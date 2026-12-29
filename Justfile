@@ -34,6 +34,7 @@ docs:
     uv run --with pdfplumber docs/measure.py
     {{ typst }} compile --root . --ppi 200 docs/example.typ docs/example.png
     {{ typst }} compile --root . --ppi 200 docs/comparison-image.typ docs/comparison.png
+    {{ typst }} compile --root . --ppi 200 docs/spacing-image.typ docs/spacing.png
     {{ typst }} compile --root . docs/comparison.typ docs/comparison.pdf
 
 # Link this folder as @local/tabsbook:0.1.0
