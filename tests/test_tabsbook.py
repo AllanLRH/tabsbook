@@ -460,6 +460,18 @@ def test_partial_strokes_ignore_line_settings(tmp_path):
     assert "#ff4136" not in (tmp_path / "out.svg").read_text()
 
 
+def test_trimmed_rules_after_a_fractional_row_gutter(typeset):
+    def heights(trim):
+        [page] = typeset(
+            SETUP
+            + "#show: booktabs\n#block(height: 5cm, table(row-gutter: 1fr, toprule(), [a],"
+            f" cmidrule(0, 1{trim}), [b], [c], bottomrule()))"
+        )
+        return [y for _, _, y, _ in page["rules"]]
+
+    assert heights(", trim: 1pt") == pytest.approx(heights(""), abs=0.01)
+
+
 def test_vertical_rules_cross_row_gutters(typeset):
     def verticals(options):
         [page] = typeset(

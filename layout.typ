@@ -517,7 +517,7 @@
       // row breaks itself, as the cell may end on an earlier page, nor over a gutter,
       // as Typst draws a rule at the lower end of that.
       let under-first = inside == "footer" or (
-        inside == none and not at-break and (y - 1 in broken or gutter != 0pt)
+        inside == none and not at-break and (y - 1 in broken or it.row-gutter.len() > 0)
       )
       // From the right: the cell to use at each column, if the end can be reached.
       let way = (str(end): none)
