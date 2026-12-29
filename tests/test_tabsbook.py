@@ -109,7 +109,7 @@ def test_rebuilding_keeps_the_layout(table, typeset):
 
 
 def test_tables_without_commands_are_untouched(typeset):
-    table = "#table(columns: 2, table.header([a], [b]), [c], [d], table.hline(stroke: 2pt), [e], [f])"
+    table = "#table(columns: 2, table.header([a], [b]), [c], [d], table.hline(stroke: 2pt), [e], $display(a/b)$)"
     assert typeset(SETUP + "#show: booktabs\n" + table) == typeset(SETUP + table)
 
 
@@ -197,6 +197,42 @@ def test_trimmed_rules_cross_column_gutters_and_missing_cells(typeset):
     assert len(page["rules"]) == 3
     assert trimmed[0] == pytest.approx(2, abs=0.01)
     assert full[1] - 0.4 - trimmed[1] == pytest.approx(2, abs=0.01)
+
+
+def row_baselines(typeset, *rows, options=""):
+    cells = ", ".join(f"[{name}], {body}" for name, body in rows)
+    [page] = typeset(
+        SETUP
+        + f"#show: booktabs\n#table(columns: 2, {options} toprule(), {cells}, bottomrule())"
+    )
+    names = [name for name, _ in rows]
+    return [y for text, _, y in page["words"] if text in names]
+
+
+@pytest.mark.parametrize("maths", ["$x^2$", "$x_i^2$", "[$x$ (m)]"])
+def test_ordinary_inline_maths_keeps_the_row_height(maths, typeset):
+    k, l, m = row_baselines(typeset, ("k", maths), ("l", maths), ("m", maths))
+    assert (l - k, m - l) == pytest.approx((12, 12), abs=TOLERANCE)
+
+
+@pytest.mark.parametrize("fraction", ["$display(a/b)$", "[*in $display(a/b)$*]"])
+def test_rows_make_room_for_tall_inline_maths(fraction, typeset):
+    k, l, m, n = row_baselines(
+        typeset, ("k", "[gyp]"), ("l", fraction), ("m", fraction), ("n", "[z]")
+    )
+    # The same rows in LaTeX. Its maths font has slightly different heights.
+    assert (l - k, m - l, n - m) == pytest.approx((14.67, 17.93, 15.26), abs=0.4)
+
+
+def test_room_in_the_inset_is_used_for_tall_inline_maths(typeset):
+    fraction = "$display(a/b)$"
+    rows = ("k", fraction), ("l", fraction)
+    k, l = row_baselines(typeset, *rows, options="inset: 8pt,")
+    plain_k, plain_l = row_baselines(
+        typeset, ("k", "[a]"), ("l", "[a]"), options="inset: 8pt,"
+    )
+    # Typst itself makes the line 2.4pt deeper. The inset has room for the rest.
+    assert l - k == pytest.approx(plain_l - plain_k + 2.42, abs=TOLERANCE)
 
 
 def test_colours(tmp_path):

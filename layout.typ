@@ -198,6 +198,34 @@
   )
 }
 
+/// The inline maths in a cell. Boxes, nested tables and the like take care of
+/// their own height.
+#let _inline-maths(body) = {
+  if type(body) != content { return () }
+  if body.func() == math.equation { return if body.block { () } else { (body,) } }
+  if body.has("children") and body.func() == ([a] + [b]).func() { return body.children.map(_inline-maths).flatten() }
+  if body.has("child") { return _inline-maths(body.child) }
+  if body.func() in (strong, emph, std.align) { return _inline-maths(body.body) }
+  ()
+}
+
+/// How far inline maths sticks out of its line, above and below. Typst allows up
+/// to 0.7 of the paragraph leading, and makes the line taller for the rest.
+#let _overhang(equation) = {
+  let slack = 0.7 * par.leading.to-absolute()
+  // With no leading, the line reaches as far as the maths or the text edges,
+  // whichever is more. A huge edge on one side leaves the extent on the other.
+  let far = 1000pt
+  let extent(top-edge, bottom-edge) = measure({
+    set par(leading: 0pt)
+    set text(top-edge: top-edge, bottom-edge: bottom-edge)
+    equation
+  }).height - far
+  let above = extent(0pt, -far) - measure([x]).height
+  let below = extent(far, 0pt)
+  (above, below).map(length => calc.clamp(length.pt(), 0, slack.pt()) * 1pt)
+}
+
 /// Rebuild a table that contains markers, and return any other table unchanged.
 /// The latter is also what stops the show rule from recursing.
 #let rebuild(options, it) = {
@@ -308,6 +336,29 @@
   }
 
   let html = _html()
+
+  // Make rows with tall inline maths higher, as LaTeX does. The whole row gets the
+  // space, so that its text stays on one baseline.
+  if not html {
+    let maths-top = extra-top.map(_ => 0pt)
+    let maths-bottom = maths-top
+    let items = children.map(child => if _is-group(child) { child.children } else { child }).flatten()
+    for (id, item) in items.filter(item => item.func() not in (table.hline, table.vline)).enumerate() {
+      let cell = cells.at(id)
+      let is-cell = item.func() == table.cell
+      let own = if is-cell { item.fields().at("inset", default: auto) } else { auto }
+      let last = cell.y + cell.rowspan - 1
+      for equation in _inline-maths(if is-cell { item.body } else { item }) {
+        let (above, below) = _overhang(equation)
+        let missing(length, side) = length - (0% + inset-of(own, cell, side)).length
+        maths-top.at(cell.y) = calc.max(maths-top.at(cell.y), missing(above, "top"))
+        maths-bottom.at(last) = calc.max(maths-bottom.at(last), missing(below, "bottom"))
+      }
+    }
+    extra-top = extra-top.zip(maths-top).map(((a, b)) => a + b)
+    extra-bottom = extra-bottom.zip(maths-bottom).map(((a, b)) => a + b)
+  }
+
   let emit(id, item) = {
     let cell = cells.at(id)
     let fields = if item.func() == table.cell { item.fields() } else { (body: item) }

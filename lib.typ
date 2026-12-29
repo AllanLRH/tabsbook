@@ -123,7 +123,8 @@
   inset: (:),
   body,
 ) = {
-  show table: rebuild.with((
+  // Typst 0.13 can't measure in a show rule without the `context`.
+  show table: it => context rebuild((
     toprule: (stroke: heavy, above: above-top, below: below-rule),
     midrule: (stroke: light, above: above-rule, below: below-rule),
     bottomrule: (stroke: heavy, above: above-rule, below: below-bottom),
@@ -131,6 +132,6 @@
     trim: cmidrule-trim,
     line-space: line-space,
     inset: inset,
-  ))
+  ), it)
   body
 }
