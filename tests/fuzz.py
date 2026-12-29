@@ -155,7 +155,8 @@ def make_table(rng: random.Random, bodies: list[str], cell_settings: list[str]):
                 rowspan = rng.randint(1, min(tallest, count - y)) if is_tall else 1
                 ends[x : x + colspan] = [y + rowspan] * colspan
                 out += cell(colspan, rowspan)
-            if y + 1 < count and rng.random() < 0.3 and out[-1] != MARK:
+            # Not above a row that is covered from above, or two rules may meet there.
+            if y + 1 < count and min(ends) <= y + 1 and rng.random() < 0.3:
                 out += MARK
         return out
 
@@ -299,7 +300,7 @@ def check_pieces(number: int) -> tuple[str | None, dict[str, str]]:
     return compare(f"{number}-pieces", ours, theirs), {"": ours, "-expected": theirs}
 
 
-def find_flaws(page) -> list[str]:
+def find_flaws(page, has_gutter: bool) -> list[str]:
     words = page.extract_words(x_tolerance=1.5, y_tolerance=1.5)
     level = [line for line in page.lines if line["width"] > max(line["height"], 12)]
     upright = [line for line in page.lines if line["height"] > line["width"]]
@@ -315,7 +316,7 @@ def find_flaws(page) -> list[str]:
         overlap = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
         if 0.4 < abs(a["top"] - b["top"]) < 5 and overlap > 2:
             flaws.append(f"rules at {a['top']:.1f} and {b['top']:.1f}")
-    if level:
+    if level and not has_gutter:  # Typst doesn't close a page at a gutter
         top = min(line["top"] for line in level) - 1.2
         bottom = max(line["bottom"] for line in level) + 1.2
         for line in upright:
@@ -350,7 +351,7 @@ def check_rules(number: int) -> tuple[str | None, dict[str, str]]:
         flaws = [
             f"page {page.page_number}: {flaw}"
             for page in pdf.pages
-            for flaw in find_flaws(page)
+            for flaw in find_flaws(page, "gutter" in settings)
         ]
         text = "".join(char["text"] for page in pdf.pages for char in page.chars)
     lost = set(re.findall(r"\bw\d+", rules)) - set(re.findall(r"w\d+", text))
