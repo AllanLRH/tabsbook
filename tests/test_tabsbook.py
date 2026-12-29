@@ -472,6 +472,28 @@ def test_the_side_of_a_vertical_rule_follows_the_text_direction(typeset):
     assert line(3, "right") == line(3, "start")
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "#show table: set text(0.5em)",
+        "#show table: it => { set text(0.5em); it }",
+        "#show table: it => block(inset: 3pt, { set text(0.5em); it })",
+        "#show table: set text(5pt)",
+    ],
+)
+@pytest.mark.parametrize("order", ["{rule}\n{booktabs}", "{booktabs}\n{rule}"])
+def test_relative_text_sizes_apply_once(rule, order, typeset):
+    def table(setup):
+        [page] = typeset(SETUP + setup + f"\n#table(columns: 3, {RULES})")
+        return page
+
+    page = table(order.format(rule=rule, booktabs="#show: booktabs"))
+    plain = table("#set text(5pt)\n#show: booktabs")
+    for kind in ("rules", "words"):
+        for ours, theirs in zip(page[kind], plain[kind], strict=True):
+            assert ours[-3:] == pytest.approx(theirs[-3:], abs=0.02)
+
+
 def test_trimmed_rules_after_a_fractional_row_gutter(typeset):
     def heights(trim):
         [page] = typeset(

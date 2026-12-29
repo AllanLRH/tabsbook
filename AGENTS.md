@@ -45,7 +45,8 @@ If the `@preview` import isn't found, the package is unpublished: use `@local/ta
 5. Don't put two full-width rules between the same rows. It is an error.
 6. A column spanned with `table.cell(colspan: n)` still needs the rest of its row: add `[]` for empty cells.
 7. Avoid vertical rules. If asked for one, use `table.vline(x: 1)` as a direct child of `table`; it stops short of heavier or equal horizontal rules and breaks thinner ones.
-8. Style, from the booktabs manual: no vertical rules, no double rules, units in the heading, `0.1` rather than `.1`.
+8. Put `#show table: it => ..` rules that wrap the table before `#show: booktabs`, or they apply twice. `#show table: set ..` works anywhere.
+9. Style, from the booktabs manual: no vertical rules, no double rules, units in the heading, `0.1` rather than `.1`.
 
 ### Converting from LaTeX
 
@@ -89,6 +90,8 @@ Design decisions that look odd but matter:
 - **Vertical rules are drawn in the cells next to a horizontal rule**, and by Typst in all other rows. A cell can't ask for its height, so `_upright` finds it from the positions of marks it places. Rows that break across pages are found the same way and left to Typst.
 - **`_breaks` finds page and column breaks** from the marks of the rows next to a rule. A rule at a break moves to the end of the page or goes, or it would double the one of the repeated header or footer. Fuzzing against plain Typst tables is the best way to check changes here.
 - **Cells with something drawn in them wrap their body in a `pad`.** Otherwise its text would become a paragraph, with first-line indent and `show par` rules.
+- **`show table.cell: set block(.._bare)`** keeps the document's block settings away from what is drawn in cells. The body of a cell gets them back. Figures set `breakable: false`, so without this their rules end up at the bottom of the page.
+- **`rebuild` measures whether a rule changes the text size of tables**, and whether that has happened yet. The rebuilt table goes through the document's `show table` rules again, and `set text(0.8em)` would count twice.
 - **Every query is bounded by the table** (`tabsbook:done`), or a document with many tables gets slow. Compare locations directly: their `repr` is the same for all.
 - **`context` around `rebuild`**: Typst 0.13 can't `measure` in a show rule without it.
 - **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.

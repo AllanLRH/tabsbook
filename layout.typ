@@ -362,14 +362,9 @@
   )
 }
 
-/// Rebuild a table that contains markers, and return any other table unchanged.
-/// The latter is also what stops the show rule from recursing.
-#let rebuild(options, it) = {
+/// The table `it` without its markers and with their settings applied.
+#let _rebuild(options, it) = {
   let children = it.children
-  let is-marked-item(child) = _marker-of(child) != none
-  let is-marked(child) = if _is-group(child) { child.children.any(is-marked-item) } else { is-marked-item(child) }
-  if not children.any(is-marked) { return it }
-
   let ncols = calc.max(1, it.columns.len())
   let (cells, markers, vlines, slots, groups, nrows) = _read(children, ncols)
 
@@ -785,5 +780,37 @@
       set block(..block-settings)
       result
     })
+  }
+}
+
+/// Rebuild a table that contains markers, and return any other table unchanged.
+/// The latter is also what stops the show rule from recursing.
+#let rebuild(options, it) = {
+  let is-marker(child) = _marker-of(child) != none
+  let is-marked(child) = if _is-group(child) { child.children.any(is-marker) } else { is-marker(child) }
+  if not it.children.any(is-marked) { return it }
+  if _html() { return _rebuild(options, it) }
+
+  // The document's own rules for tables also see the new one. One that sets the text
+  // size, such as `show table: set text(0.8em)`, must not shrink it a second time.
+  let em-width(n) = measure(table(columns: n * 1em, inset: 0pt, stroke: none)[]).width
+  let (old, new) = (text.size, em-width(2) - em-width(1))
+  if new <= 0pt or calc.abs((new - old).pt()) < 0.001 { return _rebuild(options, it) }
+
+  // Is it still to come, or has it been applied to `it`? A copy always gets it.
+  let fields = it.fields()
+  for name in ("children", "label") { let _ = fields.remove(name, default: none) }
+  let copy = table(..fields, ..it.children.filter(child => not is-marker(child)).map(child => {
+    if not is-marked(child) { return child }
+    let fields = child.fields()
+    for name in ("children", "label") { let _ = fields.remove(name, default: none) }
+    (child.func())(..fields, ..child.children.filter(item => not is-marker(item)))
+  }))
+  let (size, outer) = if measure(it) == measure(copy) { (new, old) } else { (old, old * (old / new)) }
+  set text(size: size)
+  context {
+    let result = _rebuild(options, it)
+    set text(size: outer)
+    result
   }
 }
