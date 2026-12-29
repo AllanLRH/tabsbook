@@ -85,6 +85,8 @@ Design decisions that look odd but matter:
 - **`_read` copies Typst's cell placement.** If Typst changes it, `test_rebuilding_keeps_the_layout` should fail.
 - **Rules next to a header or footer are drawn inside its cells**, so the rule and its spacing repeat on every page.
 - **Tall inline maths is measured and its height added to the insets of the whole row.** Typst lets maths stick out of its line, and aligns cells by their tops. Growing one cell would move it off the row's baseline.
-- **Vertical rules are drawn in the cells next to a horizontal rule**, and by Typst in all other rows. A cell can't ask for its height, so `_upright` finds it from the positions of marks it places.
+- **Vertical rules are drawn in the cells next to a horizontal rule**, and by Typst in all other rows. A cell can't ask for its height, so `_upright` finds it from the positions of marks it places. Rows that break across pages are found the same way and left to Typst.
+- **Cells with something drawn in them wrap their body in a `pad`.** Otherwise its text would become a paragraph, with first-line indent and `show par` rules.
+- **Every query is bounded by the table** (`tabsbook:done`), or a document with many tables gets slow. Compare locations directly: their `repr` is the same for all.
 - **`context` around `rebuild`**: Typst 0.13 can't `measure` in a show rule without it.
 - **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.

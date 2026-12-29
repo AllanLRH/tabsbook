@@ -139,7 +139,7 @@ The tabsbook code is at the top of this page. The others:
 **Columns count from 0 and the end is not included**, as in Typst's `table.hline`. LaTeX's `{2-3}` is `1, 3`.
 
 - **`stroke`**, **`above`** and **`below`** work on every rule. `stroke` takes a weight, a colour or both: `midrule(stroke: 1pt + red)`.
-- **`trim`** takes `"l"`, `"r"` or `"lr"` for the default amount, a length for both ends, or `(left: 1em, right: 2pt)`.
+- **`trim`** takes `"l"`, `"r"` or `"lr"` for the default amount, a length for both ends, or `(left: 1em, right: 2pt)`. In right-to-left tables, left and right are swapped.
 - **`cmidrule`s in a row share a line.** Trim them so that neighbours don't run together.
 - **`addlinespace` next to a rule replaces** the space the rule would have had on that side.
 
@@ -232,7 +232,7 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 - **`cmidrule` followed by `addlinespace`:** the space is replaced, as the booktabs manual describes. LaTeX adds the two together.
 - **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
 - **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
-- **Vertical rules** are only interrupted by rules that reach them. LaTeX also interrupts them at `\addlinespace` and beside a `\cmidrule`. In a row that itself splits across two pages, one next to a horizontal rule is not drawn.
+- **Vertical rules** are only interrupted by rules that reach them. LaTeX also interrupts them at `\addlinespace` and beside a `\cmidrule`. In a row that itself splits across pages, they run up to the horizontal rules without the space.
 - **Tall inline maths** makes the row taller, as in LaTeX. Beside maths of more than about two lines, text sits higher than in LaTeX. `align: horizon` centres it.
 - **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
 
