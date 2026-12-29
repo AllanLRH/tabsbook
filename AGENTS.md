@@ -92,6 +92,7 @@ Design decisions that look odd but matter:
 - **Cells with something drawn in them wrap their body in a `pad`.** Otherwise its text would become a paragraph, with first-line indent and `show par` rules.
 - **`show table.cell: set block(.._bare)`** keeps the document's block settings away from what is drawn in cells. The body of a cell gets them back. Figures set `breakable: false`, so without this their rules end up at the bottom of the page.
 - **`rebuild` measures whether a rule changes the text size of tables**, and whether that has happened yet. The rebuilt table goes through the document's `show table` rules again, and `set text(0.8em)` would count twice.
+- **A rule above a sub-header (`level: 2`) belongs to the row before it.** The sub-header is repeated right below the main one, whose rule it would double. A same-level header takes the place of the first, so it keeps its rule's space.
 - **Every query is bounded by the table** (`tabsbook:done`), or a document with many tables gets slow. Compare locations directly: their `repr` is the same for all.
 - **`context` around `rebuild`**: Typst 0.13 can't `measure` in a show rule without it.
 - **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.

@@ -497,11 +497,20 @@ def test_relative_text_sizes_apply_once(rule, order, typeset):
 
 @pytest.mark.parametrize("vline", ["", "table.vline(x: 1), "])
 @pytest.mark.parametrize("footer", ["", "midrule(), table.footer([f], [g]), "])
-@pytest.mark.parametrize("level, fill", [(2, "none"), (2, "silver"), (1, "none")])
-def test_rules_above_later_headers(vline, footer, level, fill, typeset):
+@pytest.mark.parametrize(
+    "level, last",
+    [
+        (1, "[z], [x]"),
+        (2, "[z], [x]"),
+        (2, "table.cell(fill: silver)[z], [x]"),
+        (2, "table.cell(rowspan: 2)[z], [x], [x]"),
+        (2, "table.cell(rowspan: 2, fill: silver)[z], [x], [x]"),
+    ],
+)
+def test_rules_above_later_headers(vline, footer, level, last, typeset):
     def section(name):
         rows = ", ".join(f"[{name}{n}], [x]" for n in range(5))
-        rows += f", table.cell(fill: {fill})[{name}5], [x]"
+        rows += f", {last}"
         return f"midrule(), table.header(level: {level}, [Sub], [{name}]), midrule(), {rows}, "
 
     table = f"#table(columns: 2, {vline}toprule(), table.header([Main], [x]), "

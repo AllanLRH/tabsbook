@@ -288,9 +288,9 @@
 
 /// Where a table breaks across pages or columns, found from the marks `_mark-row`
 /// places in its cells: inside the rows in `broken`, and just above those in
-/// `split`. `table-id` is the location of the table.
+/// `split`. `pages` has the page each row is on first. `table-id` is the location of the table.
 #let _breaks(table-id) = {
-  let nothing = (broken: (), split: ())
+  let nothing = (broken: (), split: (), pages: (:))
   // Without an end to the search, every table would look through all later ones.
   let end = query(selector(label("tabsbook:done")).after(table-id)).find(mark => mark.value == table-id)
   if end == none { return nothing } // not laid out yet
@@ -312,10 +312,10 @@
   }
   // A row next to a break is the first of its number that is found, as headers are
   // found again on every page, and the last above it.
-  let (ending, seen, split) = ((:), (:), ())
+  let (ending, pages, split) = ((:), (:), ())
   for cell in cells {
     let above = ending.at(str(cell.row - 1), default: none)
-    if str(cell.row) not in seen and above != none {
+    if str(cell.row) not in pages and above != none {
       let (from, down, to) = (above.from, above.down, above.to)
       // In the next column, a row starts further up than it should. The marks are
       // inside the cells' insets, and `down` is 100pt below `from`.
@@ -325,10 +325,10 @@
         split.push(cell.row)
       }
     }
-    seen.insert(str(cell.row), true)
+    if str(cell.row) not in pages { pages.insert(str(cell.row), cell.from.page) }
     ending.insert(str(cell.last), cell)
   }
-  (broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(), split: split)
+  (broken: cells.filter(cell => is-apart(cell, cell.to)).map(cell => cell.row).dedup(), split: split, pages: pages)
 }
 
 #let _mark-row(body, table-id, cell, inset) = {
@@ -360,7 +360,9 @@
     layout(size => {
       if size.width.pt() == calc.inf { return } // only measured, as in `rotate(reflow: true)`
       let length = width.ratio * size.width + width.length - segment.left - segment.right
-      if length > 0pt { _line(length, 0deg, segment.stroke) }
+      if length <= 0pt { return }
+      let piece = _line(length, 0deg, segment.stroke)
+      if segment.page == none { piece } else { context if here().page() == segment.page { piece } }
     }),
   )
 }
@@ -446,7 +448,7 @@
     if vrules.len() > 0 and it.row-gutter.len() > 0 { range(int(y) - 2, int(y) + 2) } else if vrules.len() > 0 or (is-inner and has-breaks and markers.any(is-rule)) { (int(y) - 1, int(y)) } else if markers.any(is-trimmed) { (int(y) - 1,) } else { () }
   }).flatten().dedup()
   let table-id = here()
-  let (broken, split) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: ()) }
+  let (broken, split, pages) = if watched.len() > 0 { _breaks(table-id) } else { (broken: (), split: (), pages: (:)) }
 
   for (y, markers) in by-row {
     let y = int(y)
@@ -538,8 +540,7 @@
           if str(x + 1) in way { way.insert(str(x), none) }
           continue
         }
-        // A merged cell may start on an earlier page, and would leave the rule there. In a
-        // sub-header, the rule ends up on that of the header above when repeated.
+        // A merged cell may start on an earlier page, and would leave the rule there.
         let is-tall = over != none and cells.at(over).rowspan > 1 and (inside == none or is-above-sub)
         let host = (if under-first or is-tall { (under, over) } else { (over, under) }).find(id => (
           id != none and cells.at(id).x == x and str(x + cells.at(id).colspan) in way
@@ -578,6 +579,8 @@
             overhang
           } else { right },
           stroke: rule.stroke,
+          // Not again where the sub-header is repeated.
+          page: if is-above-sub and is-under { pages.at(str(y), default: none) },
         ))
         x = next
       }
