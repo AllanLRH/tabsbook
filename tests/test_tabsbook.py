@@ -412,6 +412,8 @@ RULES += " [d], [e], [f], [g], [h], [i], midrule(), [j], [k], [l], bottomrule()"
         "#set line(length: 3pt, stroke: (paint: red, thickness: 5pt, dash: (1pt, 2pt)), angle: 20deg)",
         "#set block(above: 3em, below: 3em)",
         "#set block(inset: 3pt)",
+        "#set block(breakable: false)",
+        "#show table: it => figure(align(left, it))",
         "#set block(stroke: 1pt, fill: yellow, radius: 3pt)",
         "#set pad(9pt)",
         "#set par(leading: 3em, spacing: 3em, justify: true)",

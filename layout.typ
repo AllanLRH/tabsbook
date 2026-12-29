@@ -192,8 +192,13 @@
 #let _line(length, angle, stroke) = line(start: (0pt, 0pt), end: none, length: length, angle: angle, stroke: stroke)
 
 // `pad`, `layout` and the insides of a cell are blocks to Typst, so `set block(..)`
-// in the document would give them an inset or a frame too.
-#let _bare = (width: auto, height: auto, inset: 0pt, outset: 0pt, stroke: none, fill: none, radius: 0pt, clip: false)
+// in the document would give them an inset or a frame too. A figure sets `breakable`
+// to false, which makes what is placed at the bottom of a cell end up on that of the
+// page. The table itself still doesn't break.
+#let _bare = (
+  width: auto, height: auto, inset: 0pt, outset: 0pt, stroke: none, fill: none, radius: 0pt, clip: false,
+  breakable: true,
+)
 
 /// Space above a set of markers sharing a boundary, their rules, their
 /// thickness, and the space below. `addlinespace` replaces the rule's space on
@@ -649,6 +654,7 @@
   let block-settings = (
     width: block.width, height: block.height, inset: block.inset, outset: block.outset,
     stroke: block.stroke, fill: block.fill, radius: block.radius, clip: block.clip,
+    breakable: block.breakable,
   )
   let html = _html()
   let is-rtl = _is-rtl()
