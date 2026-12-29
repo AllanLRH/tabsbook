@@ -38,6 +38,7 @@ TYPST = shlex.split(os.environ.get("TYPST", "typst"))
 
 # Where a rule goes, if there is one. {n} is the number of the cell.
 MARK = "§"
+NESTED_MARK = "¤"  # in a table in a cell, always for an invisible rule
 INVISIBLE = "midrule(stroke: none, above: 0pt, below: 0pt), "
 
 ANYTHING = ["[a{n}]"] * 12 + [
@@ -53,7 +54,7 @@ ANYTHING = ["[a{n}]"] * 12 + [
     "[#block(fill: aqua, width: 100%)[k{n}]]",
     "[= H{n}]",
     "[#table(columns: 2, stroke: 1pt, [x], [y{n}])]",
-    "[#table(columns: 1, [x], §[y{n}])]",
+    "[#table(columns: 1, [x], ¤[y{n}])]",
     "[#c.step()#context c.display()]",
     "[#figure([f{n}], caption: [k])]",
     "[#v(4pt)v{n}]",
@@ -248,8 +249,8 @@ def compare(name: str, ours: str, theirs: str) -> str | None:
         messages.append(compile_source(source, target, "--ppi", "120"))
     if any(map(is_impossible, messages)):
         return None
-    if messages[0] != messages[1]:
-        return f"messages differ: {messages[0][:300]!r}, {messages[1][:300]!r}"
+    if messages[0] != messages[1] or "error:" in messages[0]:
+        return f"messages: {messages[0][:300]!r}, {messages[1][:300]!r}"
     pages = [sorted(OUT.glob(f"{name}-{side}-*.png")) for side in "ab"]
     if len(pages[0]) != len(pages[1]):
         return f"{len(pages[0])} pages, not {len(pages[1])}"
@@ -274,6 +275,7 @@ def check_plain(number: int) -> tuple[str | None, dict[str, str]]:
 
     def source(options: str, rule: str) -> str:
         table = f"table({settings}{children})".replace(MARK, rule)
+        table = table.replace(NESTED_MARK, rule)
         return document.replace("OPTIONS", options).replace("TABLE", table)
 
     ours = source("booktabs.with(inset: 5pt)", INVISIBLE)
@@ -293,7 +295,7 @@ def check_pieces(number: int) -> tuple[str | None, dict[str, str]]:
 
     def source(trim: str) -> str:
         rules = with_rules(random.Random(seed), children, columns, f", trim: {trim}")
-        table = f"table({settings}{rules})".replace(MARK, INVISIBLE)
+        table = f"table({settings}{rules})".replace(NESTED_MARK, INVISIBLE)
         return document.replace("TABLE", table)
 
     ours, theirs = source("0.0001pt"), source("none")
