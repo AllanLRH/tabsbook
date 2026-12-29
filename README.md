@@ -192,7 +192,7 @@ Tables break across pages without a `longtable`. A `midrule` right after `table.
 - **Double rules** and `\morecmidrules` are left out, on the booktabs manual's own advice. Two full rules in a row are an error.
 - **The table's `stroke`** is ignored in tables that use the commands. Use the rules, `table.hline` or a cell's `stroke`.
 - **Vertical rules:** `table.vline` works, but nothing is done to make it look good. The booktabs manual advises never using them.
-- **Tall inline maths** doesn't make a row taller in Typst, so stacked fractions can collide. Use block maths (`$ a/b $`) or give the cell an `inset`.
+- **Tall inline maths** makes the row taller, as in LaTeX. Beside maths of more than about two lines, text sits higher than in LaTeX. `align: horizon` centres it.
 - **`em`, not `ex`:** the default spacing assumes an x-height of 0.43em, that of Computer Modern.
 
 ## Other packages

@@ -74,7 +74,7 @@ No error, but the table has a grid or lacks spacing: `#show: booktabs` is missin
 - `layout.typ`: the show rule that replaces them.
 - `tests/cases/*.tex` and `*.typ`: the same table in both languages. `tests/reference/*.json`: measurements of the LaTeX output, committed.
 
-Run `just test` after every change, and `just compare <name>` to look at a case. After adding or changing a `.tex` file, run `just reference`. Never edit the JSON by hand or loosen the tolerance to make a test pass.
+Run `just test` after every change, and `just compare <name>` to look at a case. After adding or changing a `.tex` file, run `just reference`. After changing spacing or `docs/`, run `just docs`, which also writes `docs/stations/measurements.json`; a test compares it with the README. Never edit the JSON by hand or loosen the tolerance to make a test pass.
 
 Design decisions that look odd but matter:
 
@@ -82,4 +82,6 @@ Design decisions that look odd but matter:
 - **Space goes into cell insets, not extra rows.** Extra rows would show up in HTML and to screen readers.
 - **`_read` copies Typst's cell placement.** If Typst changes it, `test_rebuilding_keeps_the_layout` should fail.
 - **Rules next to a header or footer are drawn inside its cells**, so the rule and its spacing repeat on every page.
+- **Tall inline maths is measured and its height added to the insets of the whole row.** Typst lets maths stick out of its line, and aligns cells by their tops. Growing one cell would move it off the row's baseline.
+- **`context` around `rebuild`**: Typst 0.13 can't `measure` in a show rule without it.
 - **Rebuilt tables contain no markers**, which is what stops the show rule from recursing.

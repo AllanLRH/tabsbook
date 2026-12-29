@@ -16,6 +16,9 @@
 #show figure: set block(above: 1.6em, below: 1.6em)
 #show figure.where(kind: table): set figure.caption(position: top)
 
+// Written by docs/measure.py.
+#let measured = json("stations/measurements.json")
+#let one-decimal(value) = { let text = str(value); if "." in text { text } else { text + ".0" } }
 #let red-ink = red
 #let latex(name) = context {
   // LaTeX's 1pt is a little smaller than Typst's.
@@ -109,16 +112,20 @@ That brings it close. What remains is mostly the untrimmed rules and the missing
       [], [Height], [Row to row], [Text to rule], [Rule to text], [_Skagen_ to _Mean_],
     ),
     midrule(),
-    [LaTeX booktabs], [92.2], [12.0], [5.6], [11.5], [17.0],
-    [tabsbook], [92.2], [12.0], [5.6], [11.5], [17.0],
-    [Plain Typst], [101.0], [16.8], [5.0], [11.8], [16.8],
-    [booktyps], [117.2], [16.8], [7.7], [14.5], [16.8],
-    [booktyps, tuned], [86.9], [12.2], [4.4], [12.3], [12.2],
+    ..(
+      ([LaTeX booktabs], "latex"),
+      ([tabsbook], "tabsbook"),
+      ([Plain Typst], "typst"),
+      ([booktyps], "booktyps"),
+      ([booktyps, tuned], "booktyps-tuned"),
+    ).map(((name, key)) => (
+      name, ..("height", "row", "above-midrule", "below-midrule", "mean").map(what => one-decimal(measured.at(key).at(what))),
+    )).flatten(),
     bottomrule(),
   ),
 )
 
-Plain Typst's rows are 40% further apart than LaTeX's. Space around a rule only stands out when rows are close together, which is why tabsbook changes the row height too. If you prefer Typst's, use `booktabs.with(inset: 5pt)`.
+Plain Typst's rows are #calc.round(100 * (measured.typst.row / measured.latex.row - 1))% further apart than LaTeX's. Space around a rule only stands out when rows are close together, which is why tabsbook changes the row height too. If you prefer Typst's, use `booktabs.with(inset: 5pt)`.
 
 #pagebreak(weak: true)
 = Rules under groups
@@ -188,6 +195,7 @@ LaTeX's `\addlinespace` is `addlinespace()` in tabsbook. The others have no comm
   ],
 )
 
+#pagebreak(weak: true)
 = Vertical rules
 
 The booktabs manual advises never to use them, and tabsbook does nothing to help. If you need them, booktyps is the better choice: where two rules cross, the thinner one breaks.
@@ -223,29 +231,30 @@ All three Typst versions break across pages, repeat the header with its rule, an
 
 = Tall content
 
-LaTeX makes a row taller when its content is. Typst gives inline maths only the height of a line of text, so tall fractions can collide. tabsbook's low rows make this more likely than Typst's default does. Use block maths, or give the cell an `inset`:
+LaTeX makes a row taller when its content is. Typst gives inline maths only the height of a line of text and lets the rest stick out, which low rows have no space for. tabsbook therefore measures inline maths and makes the whole row taller where LaTeX would.
 
-#let tall(..cells) = table(columns: 2, align: horizon, toprule(), table.header([Name], [Value]), midrule(), ..cells, bottomrule())
+#let fractions = ([gyp], $display(a/b)$, [yes], $display(c/d)$, [no], $x_i^2$)
 #grid(
-  columns: (1fr, 1fr),
-  gutter: 6mm,
-  label-above[Inline: collides][
-    #tall([x], $display(a/b)$, [y], $display(c/d)$)
-    ```typ
-    [x], $display(a/b)$,
-    ```
+  columns: (1fr, 1fr, 1fr, 1fr),
+  gutter: 5mm,
+  label-above[LaTeX booktabs][#latex("fractions")],
+  label-above[tabsbook][
+    #table(columns: 2, toprule(), table.header([Name], [Value]), midrule(), ..fractions, bottomrule())
   ],
-  label-above[Block: fits][
-    #tall([x], $ a/b $, [y], $ c/d $)
-    ```typ
-    [x], $ a/b $,
-    ```
+  label-above[Plain Typst][
+    #table(columns: 2, stroke: none, table.hline(stroke: 0.08em), table.header([Name], [Value]), table.hline(stroke: 0.05em), ..fractions, table.hline(stroke: 0.08em))
+  ],
+  label-above[booktyps][
+    #show table: booktyps.booktabs
+    #table(columns: 2, table.header([Name], [Value]), ..fractions)
   ],
 )
 
+As in LaTeX, neighbouring fractions then just touch. Put `addlinespace()` between the rows for more air. In maths taller than about two lines, such as a column vector, the text beside it sits higher than in LaTeX. `align: horizon` centres it.
+
 = HTML
 
-Typst's HTML export is experimental. The table in section 1 has 6 rows:
+Typst's HTML export is experimental. The table in section 1 has #measured.tabsbook.html-rows rows:
 
 #figure(
   caption: [Rows and cells in the exported HTML],
@@ -255,9 +264,9 @@ Typst's HTML export is experimental. The table in section 1 has 6 rows:
     toprule(),
     table.header([], [`<tr>`], [`<th>` and `<td>`]),
     midrule(),
-    [tabsbook], [6], [28],
-    [Plain Typst], [6], [28],
-    [booktyps], [12], [58],
+    ..(([tabsbook], "tabsbook"), ([Plain Typst], "typst"), ([booktyps], "booktyps")).map(((name, key)) => (
+      name, ..("html-rows", "html-cells").map(what => str(measured.at(key).at(what))),
+    )).flatten(),
     bottomrule(),
   ),
 )
@@ -279,6 +288,7 @@ booktyps makes its space out of extra rows, which are exported as empty ones tha
     addlinespace(),
     [Space around rules], [More below], [As LaTeX], [None added], [Equal, adjustable],
     [Row height], [LaTeX's], [LaTeX's], [Typst's], [Typst's],
+    [Rows fit tall inline maths], [Yes], [Yes], [Partly], [Partly],
     [Trimmed rules], [Yes], [Yes], [No], [No],
     [Extra space between rows], [`\addlinespace`], [`addlinespace`], [`row-gutter`], [`row-gutter`],
     addlinespace(),
