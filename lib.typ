@@ -1,11 +1,13 @@
 // tabsbook: the commands, spacing and defaults of LaTeX's booktabs for Typst.
 //
-// The rule commands return markers. The show rule set up by `booktabs` finds the
-// tables that contain markers, works out which cells lie next to each one, and
-// rebuilds the table with the space added to the insets of those cells. No rows
-// or columns are added, so the table keeps its structure (also in HTML).
+// This file has all that a document uses. The rule commands return markers, and
+// `booktabs` sets up the show rule that replaces them. It adds space to the insets
+// of the cells next to a rule, not rows or columns, so a table keeps its structure
+// (also in HTML). How it does that starts in src/rebuild.typ.
 
-#import "layout.typ": rebuild, with-plans, _nowhere
+#import "src/common.typ": nowhere
+#import "src/rebuild.typ": rebuild
+#import "src/strokes.typ": with-plans
 
 // A marker is a labelled `table.hline`, since anything else would take up a cell.
 // The label carries what a hline has no field for, with lengths as (pt, em).
@@ -19,7 +21,7 @@
   }
   let stroke = if stroke == auto { (:) } else { (stroke: stroke) }
   // Typst would draw the line too, so it starts to the right of all columns.
-  [#table.hline(start: _nowhere, ..stroke)#label("tabsbook:" + json.encode(data, pretty: false))]
+  [#table.hline(start: nowhere, ..stroke)#label("tabsbook:" + json.encode(data, pretty: false))]
 }
 
 /// Rule above the table, LaTeX's `\toprule`.
