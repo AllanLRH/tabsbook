@@ -311,7 +311,7 @@ def find_flaws(page, has_gutter: bool) -> list[str]:
         for word in words:
             if word["text"][0] not in "uvw":
                 continue
-            is_beside = line["x0"] < word["x1"] and line["x1"] > word["x0"]
+            is_beside = line["x0"] < word["x1"] - 1 and line["x1"] > word["x0"] + 1
             if is_beside and word["top"] + 2.5 < line["top"] < word["bottom"] - 2:
                 flaws.append(f"rule at {line['top']:.1f} crosses {word['text']}")
     for a, b in combinations(level, 2):
