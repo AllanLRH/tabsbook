@@ -479,6 +479,7 @@ def test_the_side_of_a_vertical_rule_follows_the_text_direction(typeset):
         "#show table: it => { set text(0.5em); it }",
         "#show table: it => block(inset: 3pt, { set text(0.5em); it })",
         "#show table: set text(5pt)",
+        "#show table.where(columns: (auto,) * 3): set text(0.5em)",
     ],
 )
 @pytest.mark.parametrize("order", ["{rule}\n{booktabs}", "{booktabs}\n{rule}"])

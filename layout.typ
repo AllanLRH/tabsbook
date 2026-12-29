@@ -809,14 +809,15 @@
   if _html() { return _rebuild(options, it) }
 
   // The document's own rules for tables also see the new one. One that sets the text
-  // size, such as `show table: set text(0.8em)`, must not shrink it a second time.
-  let em-width(n) = measure(table(columns: n * 1em, inset: 0pt, stroke: none)[]).width
-  let (old, new) = (text.size, em-width(2) - em-width(1))
+  // size, such as `show table: set text(0.8em)`, must not shrink it a second time. How
+  // much a gutter of 1em adds to a table with the same settings shows the size.
+  let fields = it.fields()
+  for name in ("children", "label") { let _ = fields.remove(name, default: none) }
+  let height(n) = measure(table(..fields, row-gutter: n * 1em, ..([],) * (it.columns.len() + 1))).height
+  let (old, new) = (text.size, height(2) - height(1))
   if new <= 0pt or calc.abs((new - old).pt()) < 0.001 { return _rebuild(options, it) }
 
   // Is it still to come, or has it been applied to `it`? A copy always gets it.
-  let fields = it.fields()
-  for name in ("children", "label") { let _ = fields.remove(name, default: none) }
   let copy = table(..fields, ..it.children.filter(child => not is-marker(child)).map(child => {
     if not is-marked(child) { return child }
     let fields = child.fields()
