@@ -492,7 +492,7 @@
         continue
       }
 
-      let gutter = if y > 0 { _row-gutter-after(it.row-gutter, y - 1) } else { 0pt }
+      let gutter = if y > 0 and not at-break { _row-gutter-after(it.row-gutter, y - 1) } else { 0pt }
       // Drawn in pieces, in cells that together are as long as the rule. The cell
       // above goes first: at a page break, the rule stays below its row. Not if that
       // row breaks itself, as the cell may end on an earlier page, nor over a gutter,
@@ -514,6 +514,11 @@
         ))
         if host != none { way.insert(str(x), host) }
       }
+      if str(start) not in way and left == 0pt and right == 0pt {
+        // Only Typst can draw it. At a page break its closing rule is there already.
+        if not at-break { hlines.push(table.hline(y: y, start: start, end: end, stroke: rule.stroke)) }
+        continue
+      }
       assert(
         str(start) in way,
         message: "tabsbook: cmidrule(" + str(start) + ", " + str(end)
@@ -525,6 +530,7 @@
         if host == none { x += 1; continue }
         let next = x + cells.at(host).colspan
         let is-under = cells.at(host).y == y
+        if at-break and is-under { x = next; continue } // would be below the repeated header
         // Next to a header or footer, all of the space is in its cells. Seen from the
         // other side, the rule is that much further away, and beyond the gutter.
         let offset = if inside == "header" { below + half } else if inside == "footer" { above + half } else { 0pt }

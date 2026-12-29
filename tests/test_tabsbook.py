@@ -645,12 +645,16 @@ def test_vertical_rules_end_where_they_should_beside_merged_cells(typeset):
 )
 @pytest.mark.parametrize("footer", ["", "midrule(), table.footer([S], [T]),"])
 @pytest.mark.parametrize("place", ["", "#show: columns.with(2)"])
-def test_no_double_rules_at_page_breaks(rule, footer, place, typeset):
-    rows = [f"[{i}], [x]" for i in range(40)]
+@pytest.mark.parametrize("merged, gutter", [(False, 0), (False, 3), (True, 0)])
+def test_no_double_rules_at_page_breaks(rule, footer, place, merged, gutter, typeset):
+    rows = [
+        "table.cell(colspan: 2)[m]" if merged and i % 2 else f"[{i}], [x]"
+        for i in range(40)
+    ]
     body = f", {rule}, ".join(rows)
     pages = typeset(
         SETUP
-        + f"#show: booktabs\n{place}\n#table(columns: 2, toprule(), table.header([A], [B]),"
+        + f"#show: booktabs\n{place}\n#table(columns: 2, row-gutter: {gutter}pt, toprule(), table.header([A], [B]),"
         f" midrule(), {body}, {footer} bottomrule())"
     )
     assert len(pages) > 1
@@ -697,6 +701,18 @@ def test_a_rule_goes_below_the_merged_cell_before_it(rule, typeset):
     baseline = {text: y for text, _, y in page["words"]}
     _, middle, _ = page["rules"]
     assert baseline["c"] < middle[2] < baseline["d"]
+
+
+@pytest.mark.parametrize("space", range(0, 60, 6))
+def test_rules_between_merged_cells_at_a_page_break(space, typeset):
+    merged = "table.cell(colspan: 3)[m]"
+    rows = ", cmidrule(1, 3), ".join([merged] * 14)
+    pages = typeset(
+        SETUP
+        + f"#show: booktabs\n#v({space}pt)\n#table(columns: 3, table.vline(x: 1), toprule(),"
+        f" table.header([A], [B], [C]), midrule(), [a], [b], [c], cmidrule(1, 3), {rows}, bottomrule())"
+    )
+    assert sum(word[0] == "m" for page in pages for word in page["words"]) == 14
 
 
 def test_a_trim_longer_than_the_rule_leaves_nothing(typeset):
