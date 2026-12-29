@@ -460,6 +460,18 @@ def test_partial_strokes_ignore_line_settings(tmp_path):
     assert "#ff4136" not in (tmp_path / "out.svg").read_text()
 
 
+def test_the_side_of_a_vertical_rule_follows_the_text_direction(typeset):
+    def line(x, position):
+        [page] = typeset(
+            SETUP + "#show: booktabs\n#set text(dir: rtl)\n#table(columns: 3,"
+            f" table.vline(x: {x}, position: {position}), toprule(), [a], [b], [c], bottomrule())"
+        )
+        return page["verticals"]
+
+    assert line(0, "left") == line(1, "right") == line(1, "start")
+    assert line(3, "right") == line(3, "start")
+
+
 def test_trimmed_rules_after_a_fractional_row_gutter(typeset):
     def heights(trim):
         [page] = typeset(

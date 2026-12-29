@@ -396,7 +396,8 @@
   // merged cells hide it. `gaps` holds the space it leaves at the top and bottom
   // of each row, or `none` where nothing interrupts it. One at the far side of a
   // gutter is left to Typst.
-  let far-side(line) = line.at("position", default: start) in (end, right)
+  let is-rtl = _is-rtl()
+  let far-side(line) = line.at("position", default: start) in (end, if is-rtl { left } else { right })
   if it.column-gutter == () {
     vlines = vlines.map(line => if far-side(line) { (..line, x: line.x + 1, position: start) } else { line })
   }
@@ -657,7 +658,6 @@
     breakable: block.breakable,
   )
   let html = _html()
-  let is-rtl = _is-rtl()
 
   // Make rows with tall inline maths higher, as LaTeX does. The whole row gets the
   // space, so that its text stays on one baseline.
